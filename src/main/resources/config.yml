@@ -29,6 +29,13 @@
 #
 # ======================================================================== #
 
+# Délai, en ticks (20 = 1 s), entre le chargement d'un joueur qui arrive et l'envoi des arbres à son client (touche L).
+# Un arbre avec de grands compteurs pèse plusieurs centaines de Kio : envoyé après le terrain, il ne retarde plus
+# l'affichage du monde. Les compteurs avancent pendant ce temps ; l'onglet, lui, attend. 0 = dès l'arrivée.
+# Se recharge avec /shprogress reload.
+affichage:
+  delai-onglets-ticks: 100
+
 # Plusieurs serveurs Opale avec SHNetwork : un joueur garde sa progression en changeant de serveur et une
 # récompense de progrès n'est donnée qu'une fois pour tout le réseau. Les compteurs sont gardés en mémoire
 # pendant la partie et ajoutés à la base (progression = progression + gain) à intervalle régulier et au départ

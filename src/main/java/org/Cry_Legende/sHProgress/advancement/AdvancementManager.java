@@ -31,6 +31,7 @@ public class AdvancementManager {
     // Progrès par type d'objectif (blockbreak, killentity...) pour ne pas tout parcourir à chaque événement
     private final Map<String, List<ConfiguredAdvancement>> byType = new HashMap<>();
     private final Map<String, RootAdvancement> roots = new HashMap<>();
+    private final Map<String, AdvancementTab> tabs = new HashMap<>();
     // Avec SHNetwork : onglets que le client a fini de charger avant que la progression soit lue en base
     private final Map<UUID, Set<String>> awaitingData = new ConcurrentHashMap<>();
 
@@ -47,6 +48,7 @@ public class AdvancementManager {
         registeredAdvancements.clear();
         byType.clear();
         roots.clear();
+        tabs.clear();
 
         File treesFolder = new File(plugin.getDataFolder(), "trees");
         if (!treesFolder.exists() || !treesFolder.isDirectory()) {
@@ -163,8 +165,39 @@ public class AdvancementManager {
         }
 
         tab.registerAdvancements(root, childAdvancements);
-        tab.automaticallyShowToPlayers();
-        tab.registerEvent(PlayerLoadingCompletedEvent.class, e -> syncPlayer(e.getPlayer(), tabId));
+        tabs.put(tabId, tab);
+        // L'onglet part chez le client après le terrain : un onglet pèse jusqu'à ~450 Kio et partait juste avant le
+        // premier chunk. UltimateAdvancementAPI renvoie l'onglet entier à chaque changement de progression, même pas
+        // encore affiché : la synchronisation attend donc aussi, puis le client reçoit l'état final en une fois.
+        tab.registerEvent(PlayerLoadingCompletedEvent.class, e -> {
+            Player player = e.getPlayer();
+            long delay = Math.max(0, plugin.getConfig().getLong("affichage.delai-onglets-ticks", 100));
+            Runnable sync = () -> {
+                if (!player.isOnline() || !tab.isActive()) {
+                    return;
+                }
+                syncPlayer(player, tabId);
+                show(player, tab);
+            };
+            if (delay == 0) {
+                sync.run();
+            } else {
+                Bukkit.getScheduler().runTaskLater(plugin, sync, delay);
+            }
+        });
+    }
+
+    private void show(Player player, AdvancementTab tab) {
+        if (!player.isOnline() || !tab.isActive()) {
+            return;
+        }
+        try {
+            if (!tab.isShownTo(player)) {
+                tab.showTab(player);
+            }
+        } catch (RuntimeException e) {
+            plugin.getLogger().warning("Onglet impossible à afficher pour " + player.getName() + " : " + e.getMessage());
+        }
     }
 
     /**
@@ -270,6 +303,10 @@ public class AdvancementManager {
                     syncPlayer(player, tabId);
                 } catch (RuntimeException e) {
                     plugin.getLogger().warning("Synchronisation impossible pour " + player.getName() + " : " + e.getMessage());
+                }
+                AdvancementTab tab = tabs.get(tabId);
+                if (tab != null) {
+                    show(player, tab);
                 }
             }
         }
