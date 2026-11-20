@@ -48,17 +48,14 @@ public final class SHProgress extends JavaPlugin {
 
         // Étape 2 : Charger l'API de manière sécurisée
         if (!AdvancementMain.isEnabled()) {
-            getLogger().info("Initialisation de l'instance de UltimateAdvancementAPI par SHProgress...");
             this.advancementMain = new AdvancementMain(this);
             advancementMain.load();
             advancementMain.enableInMemory();
         } else {
-            getLogger().info("UltimateAdvancementAPI est déjà géré par un autre plugin. SHProgress s'y attache.");
         }
 
         this.api = UltimateAdvancementAPI.getInstance(this);
 
-        getLogger().info("Initialisation de SHProgress...");
 
         // Étape 3 : Initialiser le gestionnaire de données de sauvegarde
         this.playerDataManager = new PlayerDataManager(this);
@@ -91,7 +88,6 @@ public final class SHProgress extends JavaPlugin {
             getLogger().warning("Impossible de cacher les progrès vanilla : " + e.getMessage());
         }
 
-        getLogger().info("SHProgress a été activé avec succès !");
     }
 
     @Override
@@ -108,7 +104,6 @@ public final class SHProgress extends JavaPlugin {
         if (this.advancementMain != null) {
             this.advancementMain.disable();
         }
-        getLogger().info("SHProgress a été désactivé.");
     }
 
     /**

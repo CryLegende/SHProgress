@@ -78,7 +78,6 @@ public class AdvancementManager {
         String tabId = treeFile.getName().replace(".yml", "");
         FileConfiguration config = YamlConfiguration.loadConfiguration(treeFile);
 
-        plugin.getLogger().info("Chargement de l'arbre : " + tabId);
 
         ConfigurationSection options = config.getConfigurationSection("options");
         if (options == null) {
