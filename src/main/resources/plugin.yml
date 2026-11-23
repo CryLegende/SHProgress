@@ -6,7 +6,7 @@ author: Cry_Legende
 description: Un plugin pour créer des arbres de progrès personnalisés.
 depend: [UltimateAdvancementAPI]
 # SHNetwork est facultatif : sans lui, la progression reste dans les fichiers de ce serveur.
-softdepend: [SHNetwork]
+softdepend: [SHNetwork, PlaceholderAPI]
 # Chargées par Paper dans le classloader du plugin : le serveur n'embarque que les pilotes MySQL et SQLite.
 # Seul le mode réseau (progression en MariaDB) s'en sert.
 libraries:

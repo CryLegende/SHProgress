@@ -41,6 +41,13 @@ options:
   #   - textures/gui/advancements/backgrounds/end.png
   minecraft-gui-background: textures/gui/advancements/backgrounds/stone.png
 
+  # afficher-si: (Optionnel) Condition pour que l'onglet soit montré à un joueur : "A == B" ou "A != B".
+  # Les placeholders de PlaceholderAPI (s'il est présent) sont remplacés dans A et B, la casse est ignorée.
+  # Sans cette option, l'onglet est montré à tout le monde. Un onglet caché apparaît dès que la condition devient
+  # vraie, au plus tard à la prochaine commande /shprogress progress lancée pour ce joueur.
+  # Exemple (onglet réservé aux nouveaux joueurs) : "%shguide_nouveau% == oui"
+  # afficher-si: "%shguide_nouveau% == oui"
+
 
 # ------------------------------------------------------------------------------------ #
 # SECTION 'advancements' : Contient tous les progrès de cet arbre.
@@ -85,7 +92,7 @@ advancements:
         value: "&aVous avez commencé l'arbre d'exemple !"
       don_de_bois:
         type: command
-        # %player% est automatiquement remplacé par le nom du joueur.
+        # %player% est automatiquement remplacé par le nom du joueur (aussi dans les messages).
         # La commande est exécutée par la console.
         value: "give %player% oak_planks 5"
 

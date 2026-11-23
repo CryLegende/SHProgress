@@ -16,12 +16,14 @@
 
 Un plugin pour créer des arbres de progrès personnalisés.
 
+Chaque fichier de `trees/` est un onglet du menu des progrès. L'option `options.afficher-si: "A == B"` (ou `!=`) ne montre l'onglet qu'aux joueurs pour qui la condition est vraie. Les placeholders de PlaceholderAPI y sont remplacés s'il est présent, et la casse est ignorée. Un onglet caché apparaît dès que la condition devient vraie, au plus tard à la prochaine commande `/shprogress progress` lancée pour ce joueur. Dans les récompenses, `%player%` est remplacé par le nom du joueur dans les commandes comme dans les messages.
+
 Utilisé sur : **Opale**.
 
 ## Dépendances
 
 - Obligatoires : `UltimateAdvancementAPI`
-- Optionnelle : `SHNetwork` (progression partagée entre plusieurs serveurs Opale, voir plus bas)
+- Optionnelles : `SHNetwork` (progression partagée entre plusieurs serveurs Opale, voir plus bas), `PlaceholderAPI` (placeholders dans `options.afficher-si`)
 
 ## Commandes
 

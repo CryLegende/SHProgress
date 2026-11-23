@@ -245,6 +245,8 @@ public class CommandManager implements CommandExecutor, TabCompleter {
         }
 
         int before = dataManager.getProgression(target.getUniqueId(), advConfig.getFullId());
+        // Un onglet caché (options.afficher-si) s'affiche dès que sa condition devient vraie
+        advancementManager.refreshVisibility(target);
         dataManager.incrementProgression(target, advConfig, amount);
         int after = dataManager.getProgression(target.getUniqueId(), advConfig.getFullId());
 

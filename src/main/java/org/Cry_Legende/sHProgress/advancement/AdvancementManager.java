@@ -32,6 +32,8 @@ public class AdvancementManager {
     private final Map<String, List<ConfiguredAdvancement>> byType = new HashMap<>();
     private final Map<String, RootAdvancement> roots = new HashMap<>();
     private final Map<String, AdvancementTab> tabs = new HashMap<>();
+    /** Condition « A == B » ou « A != B » (placeholders du joueur) pour montrer un onglet ; absente = toujours. */
+    private final Map<String, String> showIf = new HashMap<>();
     // Avec SHNetwork : onglets que le client a fini de charger avant que la progression soit lue en base
     private final Map<UUID, Set<String>> awaitingData = new ConcurrentHashMap<>();
 
@@ -101,6 +103,7 @@ public class AdvancementManager {
         }
         Map<String, float[]> positions = layout(advancementsToProcess);
 
+        showIf.put(tabId, options.getString("afficher-si", ""));
         AdvancementTab tab = api.createAdvancementTab(tabId);
         float[] rootPos = positions.getOrDefault("root", new float[]{0, 0});
         AdvancementDisplay rootDisplay = new AdvancementDisplay.Builder(material(options.getString("item", "OAK_SAPLING")), color(options.getString("display_name", "Arbre de Progrès")))
@@ -148,7 +151,7 @@ public class AdvancementManager {
                         plugin.getPlayerDataManager().giveReward(player, confAdv.getFullId(), () -> {
                             confAdv.getRewardCommands().forEach(cmd ->
                                 Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("%player%", player.getName())));
-                            confAdv.getRewardMessages().forEach(msg -> player.sendMessage(color(msg)));
+                            confAdv.getRewardMessages().forEach(msg -> player.sendMessage(color(msg.replace("%player%", player.getName()))));
                         });
                     }
                 };
@@ -176,7 +179,7 @@ public class AdvancementManager {
                     return;
                 }
                 syncPlayer(player, tabId);
-                show(player, tab);
+                show(player, tabId, tab);
             };
             if (delay == 0) {
                 sync.run();
@@ -186,8 +189,36 @@ public class AdvancementManager {
         });
     }
 
-    private void show(Player player, AdvancementTab tab) {
-        if (!player.isOnline() || !tab.isActive()) {
+    /** Montre les onglets dont la condition est devenue vraie (après une progression donnée par commande). */
+    public void refreshVisibility(Player player) {
+        for (Map.Entry<String, AdvancementTab> en : tabs.entrySet()) {
+            if (!showIf.getOrDefault(en.getKey(), "").isEmpty()) {
+                show(player, en.getKey(), en.getValue());
+            }
+        }
+    }
+
+    static boolean visible(Player player, String condition) {
+        if (condition == null || condition.isBlank()) {
+            return true;
+        }
+        boolean equals = condition.contains(" == ");
+        String op = equals ? " == " : " != ";
+        int at = condition.indexOf(op);
+        if (at < 0) {
+            return true;
+        }
+        String left = condition.substring(0, at);
+        String right = condition.substring(at + op.length());
+        if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            left = me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, left);
+            right = me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, right);
+        }
+        return left.trim().equalsIgnoreCase(right.trim()) == equals;
+    }
+
+    private void show(Player player, String tabId, AdvancementTab tab) {
+        if (!player.isOnline() || !tab.isActive() || !visible(player, showIf.get(tabId))) {
             return;
         }
         try {
@@ -305,7 +336,7 @@ public class AdvancementManager {
                 }
                 AdvancementTab tab = tabs.get(tabId);
                 if (tab != null) {
-                    show(player, tab);
+                    show(player, tabId, tab);
                 }
             }
         }
