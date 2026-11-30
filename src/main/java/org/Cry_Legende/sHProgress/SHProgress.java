@@ -16,9 +16,6 @@ import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 import java.util.logging.Level;
 
@@ -60,7 +57,7 @@ public final class SHProgress extends JavaPlugin {
         // Étape 3 : Initialiser le gestionnaire de données de sauvegarde
         this.playerDataManager = new PlayerDataManager(this);
 
-        // Étape 4 : Créer la configuration par défaut (ou reprendre l'arbre de CustomAdvancements)
+        // Étape 4 : Créer la configuration par défaut
         setupDefaultConfig();
 
         // Étape 5 : Initialiser le gestionnaire de progrès qui lit les fichiers de config
@@ -70,18 +67,15 @@ public final class SHProgress extends JavaPlugin {
         // Étape 5 bis : Passer en mode réseau si SHNetwork est là
         enableNetwork();
 
-        // Étape 6 : Reprendre la progression des joueurs de CustomAdvancements (une seule fois)
-        playerDataManager.migrateFromCustomAdvancements();
-
-        // Étape 7 : Enregistrer les commandes
+        // Étape 6 : Enregistrer les commandes
         CommandManager commandManager = new CommandManager(this);
         getCommand("shprogress").setExecutor(commandManager);
         getCommand("shprogress").setTabCompleter(commandManager);
 
-        // Étape 8 : Enregistrer tous les listeners
+        // Étape 7 : Enregistrer tous les listeners
         registerListeners();
 
-        // Étape 9 : Cacher les progrès vanilla (remove-default-trees de CustomAdvancements)
+        // Étape 8 : Cacher les progrès vanilla
         try {
             api.disableVanillaAdvancements();
         } catch (Exception e) {
@@ -150,29 +144,13 @@ public final class SHProgress extends JavaPlugin {
         }
     }
 
-    /**
-     * Premier démarrage : reprend tels quels les arbres de CustomAdvancements (mêmes identifiants "tree/...",
-     * utilisés par SHCrates et par la migration), sinon installe l'arbre par défaut.
-     */
+    /** Premier démarrage : installe l'arbre par défaut (identifiants "tree/...", utilisés par SHCrates). */
     private void setupDefaultConfig() {
         File treesFolder = new File(getDataFolder(), "trees");
         if (treesFolder.exists()) {
             return;
         }
         treesFolder.mkdirs();
-        File legacyTrees = new File(getDataFolder().getParentFile(), "CustomAdvancements/advancement-trees");
-        File[] legacyFiles = legacyTrees.listFiles((dir, name) -> name.endsWith(".yml"));
-        if (legacyFiles != null && legacyFiles.length > 0) {
-            for (File legacy : legacyFiles) {
-                try {
-                    Files.copy(legacy.toPath(), new File(treesFolder, legacy.getName()).toPath(), StandardCopyOption.COPY_ATTRIBUTES);
-                    getLogger().info("Arbre CustomAdvancements repris : " + legacy.getName());
-                } catch (IOException e) {
-                    getLogger().severe("Copie de " + legacy.getName() + " impossible : " + e.getMessage());
-                }
-            }
-            return;
-        }
         saveResource("default_tree.yml", false);
         File exampleFile = new File(getDataFolder(), "default_tree.yml");
         exampleFile.renameTo(new File(treesFolder, "tree.yml"));

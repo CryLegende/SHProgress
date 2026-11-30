@@ -13,7 +13,6 @@ import org.bukkit.scheduler.BukkitRunnable;
 import java.io.File;
 import java.io.IOException;
 import java.time.Duration;
-import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -290,7 +289,7 @@ public class PlayerDataManager {
     }
 
     /**
-     * Comme CustomAdvancements : rien ne compte tant que le progrès parent n'est pas terminé.
+     * Rien ne compte tant que le progrès parent n'est pas terminé.
      */
     public void incrementProgression(Player player, ConfiguredAdvancement advConfig, int amount) {
         UUID uuid = player.getUniqueId();
@@ -316,67 +315,6 @@ public class PlayerDataManager {
             net.recordGain(uuid, fullId, next - currentProgress, maxProgress);
         }
         setProgression(uuid, fullId, next);
-    }
-
-    // --- MIGRATION DEPUIS CUSTOMADVANCEMENTS ---
-
-    /**
-     * Convertit plugins/CustomAdvancements/data/&lt;uuid&gt;.yml (arbre.progrès.progress/completed)
-     * en playerdata/&lt;uuid&gt;.yml (progress: {arbre/progrès: n}). Une seule fois, sans écraser de fichier existant.
-     */
-    public void migrateFromCustomAdvancements() {
-        File marker = new File(plugin.getDataFolder(), "migration-customadvancements.txt");
-        File legacyFolder = new File(plugin.getDataFolder().getParentFile(), "CustomAdvancements/data");
-        File[] legacyFiles = legacyFolder.listFiles((dir, name) -> name.endsWith(".yml"));
-        if (marker.exists() || legacyFiles == null || legacyFiles.length == 0) {
-            return;
-        }
-        plugin.getLogger().info("Migration de " + legacyFiles.length + " fichiers CustomAdvancements...");
-        int migrated = 0, skipped = 0;
-        for (File legacy : legacyFiles) {
-            File target = new File(dataFolder, legacy.getName());
-            if (target.exists()) {
-                skipped++;
-                continue;
-            }
-            FileConfiguration old = YamlConfiguration.loadConfiguration(legacy);
-            Map<String, Integer> progress = new HashMap<>();
-            for (String tree : old.getKeys(false)) {
-                ConfigurationSection treeSection = old.getConfigurationSection(tree);
-                if (treeSection == null) {
-                    continue;
-                }
-                for (String id : treeSection.getKeys(false)) {
-                    String fullId = tree + "/" + id;
-                    int value = treeSection.getInt(id + ".progress");
-                    if (treeSection.getBoolean(id + ".completed")) {
-                        ConfiguredAdvancement conf = plugin.getAdvancementManager().getConfigured(fullId);
-                        value = Math.max(value, conf == null ? 1 : conf.getAmount());
-                    }
-                    if (value > 0) {
-                        progress.put(fullId, value);
-                    }
-                }
-            }
-            if (progress.isEmpty()) {
-                continue;
-            }
-            FileConfiguration config = new YamlConfiguration();
-            config.set("progress", progress);
-            try {
-                config.save(target);
-                migrated++;
-            } catch (IOException e) {
-                plugin.getLogger().severe("Migration impossible pour " + legacy.getName() + " : " + e.getMessage());
-            }
-        }
-        try {
-            java.nio.file.Files.writeString(marker.toPath(), "Migration CustomAdvancements du " + LocalDateTime.now()
-                + " : " + migrated + " joueurs migrés, " + skipped + " déjà présents, sur " + legacyFiles.length + " fichiers.\n");
-        } catch (IOException e) {
-            plugin.getLogger().warning("Impossible d'écrire " + marker.getName() + " : " + e.getMessage());
-        }
-        plugin.getLogger().info("Migration terminée : " + migrated + " joueurs avec progression, " + skipped + " déjà présents.");
     }
 
     // --- TÂCHE DE SAUVEGARDE AUTOMATIQUE ---

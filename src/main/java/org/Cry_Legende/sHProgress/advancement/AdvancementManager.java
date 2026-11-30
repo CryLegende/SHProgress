@@ -139,7 +139,7 @@ public class AdvancementManager {
                 BaseAdvancement advancement = new BaseAdvancement(confAdv.getId(), display, parent, confAdv.getAmount()) {
                     @Override
                     public void onGrant(Player player, boolean giveRewards) {
-                        // Synchronisation silencieuse (connexion, migration) : ni toast, ni annonce, ni récompense
+                        // Synchronisation silencieuse (connexion) : ni toast, ni annonce, ni récompense
                         if (giveRewards) {
                             super.onGrant(player, true);
                         }

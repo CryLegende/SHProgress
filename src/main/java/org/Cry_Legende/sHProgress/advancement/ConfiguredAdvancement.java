@@ -51,7 +51,7 @@ public class ConfiguredAdvancement {
                 }
             }
         }
-        // Format CustomAdvancements : "<arbre>.<progrès>" (ex: tree.charbon)
+        // Format "<arbre>.<progrès>" (ex: tree.charbon)
         this.parentId = parent == null ? "root" : parent.substring(parent.indexOf('.') + 1);
 
         ConfigurationSection display = config.getConfigurationSection("display");
