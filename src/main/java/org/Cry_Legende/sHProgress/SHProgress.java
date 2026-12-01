@@ -11,6 +11,7 @@ import org.Cry_Legende.sHProgress.network.NetworkProgress;
 import org.Cry_Legende.sHProgress.network.ProgressDatabase;
 import org.Cry_Legende.sHProgress.network.ShNetworkBus;
 import org.bukkit.Bukkit;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -27,13 +28,21 @@ public final class SHProgress extends JavaPlugin {
     private AdvancementManager advancementManager;
     private PlayerDataManager playerDataManager;
     private Messages messages;
+    // config.yml lu par ConfigFiles (options nouvelles du jar ajoutées au fichier du serveur)
+    private volatile FileConfiguration config;
     // Non nul seulement avec SHNetwork : progression en base partagée entre les serveurs
     private NetworkProgress network;
 
     @Override
     public void onEnable() {
         instance = this;
-        saveDefaultConfig();
+        // Un fichier illisible n'empêche pas le démarrage : les valeurs du jar servent jusqu'au prochain reload
+        try {
+            config = ConfigFiles.read(this, "config.yml");
+        } catch (ConfigFiles.ReadError e) {
+            getLogger().severe(e.file() + " illisible, valeurs du jar utilisées : " + e.detail());
+            config = ConfigFiles.bundled(this, "config.yml");
+        }
         this.messages = new Messages(this);
 
         // Étape 1 : Vérifier la présence de l'API
@@ -164,6 +173,18 @@ public final class SHProgress extends JavaPlugin {
         pm.registerEvents(new CraftItemListener(this), this);
         pm.registerEvents(new EntityKillListener(this), this);
         pm.registerEvents(new PlayerConsumeListener(this), this);
+    }
+
+    /** config.yml tel que lu au démarrage ou au dernier /shprogress reload réussi. */
+    @Override
+    public FileConfiguration getConfig() {
+        FileConfiguration loaded = config;
+        return loaded != null ? loaded : super.getConfig();
+    }
+
+    /** Remplace la configuration par un config.yml déjà lu sans erreur. */
+    public void applyConfig(FileConfiguration loaded) {
+        config = loaded;
     }
 
     public static SHProgress getInstance() {

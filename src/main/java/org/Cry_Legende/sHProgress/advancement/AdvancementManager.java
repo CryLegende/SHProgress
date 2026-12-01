@@ -8,6 +8,7 @@ import com.fren_gor.ultimateAdvancementAPI.advancement.RootAdvancement;
 import com.fren_gor.ultimateAdvancementAPI.advancement.display.AdvancementDisplay;
 import com.fren_gor.ultimateAdvancementAPI.advancement.display.AdvancementFrameType;
 import com.fren_gor.ultimateAdvancementAPI.events.PlayerLoadingCompletedEvent;
+import org.Cry_Legende.sHProgress.NomsJeu;
 import org.Cry_Legende.sHProgress.SHProgress;
 import org.Cry_Legende.sHProgress.data.PlayerDataManager;
 import org.bukkit.Bukkit;
@@ -97,6 +98,7 @@ public class AdvancementManager {
                     continue;
                 }
                 ConfiguredAdvancement configuredAdv = new ConfiguredAdvancement(tabId, key, advSection);
+                checkNames(treeFile.getName(), key, configuredAdv);
                 advancementsToProcess.add(configuredAdv);
                 this.configuredAdvancements.put(configuredAdv.getFullId(), configuredAdv);
             }
@@ -338,6 +340,29 @@ public class AdvancementManager {
                 if (tab != null) {
                     show(player, tabId, tab);
                 }
+            }
+        }
+    }
+
+    /**
+     * Signale dans la console un bloc, un objet ou une créature inconnus dans « value » (faute de frappe, nom changé
+     * par une mise à jour de Minecraft) : le progrès se charge quand même, cette valeur ne compte simplement jamais.
+     */
+    private void checkNames(String file, String key, ConfiguredAdvancement adv) {
+        boolean entity = adv.getType().equals("killentity");
+        if (!entity && !List.of("blockbreak", "blockplace", "craftitem", "consume").contains(adv.getType())) {
+            return;
+        }
+        String where = "trees/" + file + " (advancements." + key + ".value)";
+        for (String raw : adv.getValue().split(",")) {
+            String name = raw.trim();
+            if (name.isEmpty() || name.equalsIgnoreCase("any")) {
+                continue;
+            }
+            if (entity) {
+                NomsJeu.entite(name, plugin.getLogger(), where);
+            } else {
+                NomsJeu.materiau(name, plugin.getLogger(), where);
             }
         }
     }

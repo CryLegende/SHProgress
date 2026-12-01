@@ -38,7 +38,9 @@ public class ConfiguredAdvancement {
         this.type = config.getString("type", "impossible").toLowerCase(Locale.ROOT);
         this.value = config.getString("value", "none");
         for (String raw : value.split(",")) {
-            values.add(raw.trim().toUpperCase(Locale.ROOT));
+            // « minecraft:oak_log » (identifiant du jeu) vaut OAK_LOG
+            String name = raw.trim().toUpperCase(Locale.ROOT);
+            values.add(name.startsWith("MINECRAFT:") ? name.substring("MINECRAFT:".length()) : name);
         }
         this.amount = Math.max(1, config.getInt("amount", 1));
 

@@ -90,9 +90,10 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             return true;
         }
 
+        YamlConfiguration loadedConfig;
         YamlConfiguration loadedMessages;
         try {
-            ConfigFiles.read(plugin, "config.yml");
+            loadedConfig = ConfigFiles.read(plugin, "config.yml");
             loadedMessages = ConfigFiles.read(plugin, "messages.yml");
             File[] trees = new File(plugin.getDataFolder(), "trees").listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).endsWith(".yml"));
             if (trees != null) {
@@ -106,7 +107,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        plugin.reloadConfig();
+        plugin.applyConfig(loadedConfig);
         plugin.getMessages().apply(loadedMessages);
         advancementManager.loadAdvancementTrees();
         advancementManager.syncOnlinePlayers();
