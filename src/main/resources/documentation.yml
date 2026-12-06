@@ -74,7 +74,9 @@ advancements:
     # Vous pouvez lister plusieurs valeurs en les séparant par une virgule (ex: "WHEAT,CARROTS").
     value: OAK_LOG
 
-    # amount: Le nombre de fois que l'action doit être répétée.
+    # amount: Le nombre de fois que l'action doit être répétée. Le client voit au plus 'affichage.plafond-criteres'
+    # (config.yml) cases par progrès : pour une quantité plus grande, la barre est proportionnelle (750 sur 1500
+    # s'affiche 50/100). Le compteur, le texte « description » et la fin du progrès restent à la quantité écrite ici.
     amount: 1
 
     # requirements: (Optionnel) Définit les progrès parents.

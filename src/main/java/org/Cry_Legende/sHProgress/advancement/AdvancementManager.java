@@ -48,6 +48,8 @@ public class AdvancementManager {
         final Map<String, AdvancementTab> tabs = new HashMap<>();
         /** Condition « A == B » ou « A != B » (placeholders du joueur) pour montrer un onglet ; absente = toujours. */
         final Map<String, String> showIf = new HashMap<>();
+        /** Plafond de critères par progrès chez le client, tel que lu au chargement : les progrès enregistrés l'ont déjà appliqué. */
+        int cap = Integer.MAX_VALUE;
 
         /** Dernière étape du chargement : classe les progrès enregistrés par arbre et par type d'objectif. */
         void finish() {
@@ -83,6 +85,7 @@ public class AdvancementManager {
         }
         // construit à part, publié d'un coup : un événement lu pendant le rechargement voit l'ancien état ou le nouveau
         Trees next = new Trees();
+        next.cap = CriteriaCap.fromConfig(plugin.getConfig().getInt("affichage.plafond-criteres", CriteriaCap.DEFAULT));
 
         File treesFolder = new File(plugin.getDataFolder(), "trees");
         if (!treesFolder.exists() || !treesFolder.isDirectory()) {
@@ -168,7 +171,8 @@ public class AdvancementManager {
                     .coords(pos[0], pos[1])
                     .build();
 
-                BaseAdvancement advancement = new BaseAdvancement(confAdv.getId(), display, parent, confAdv.getAmount()) {
+                // la quantité réelle reste celle du progrès ; le client ne reçoit que la barre plafonnée
+                BaseAdvancement advancement = new BaseAdvancement(confAdv.getId(), display, parent, CriteriaCap.max(confAdv.getAmount(), next.cap)) {
                     @Override
                     public void onGrant(Player player, boolean giveRewards) {
                         // Synchronisation silencieuse (connexion) : ni toast, ni annonce, ni récompense
@@ -354,7 +358,9 @@ public class AdvancementManager {
             if (adv == null) {
                 continue;
             }
-            int target = Math.min(data.getProgression(uuid, conf.getFullId()), conf.getAmount());
+            // la barre de l'API reprend toujours le compteur réel : une valeur d'une autre échelle (plafond ou quantité
+            // changés, progression d'avant le plafond) est réécrite ici, sans toast ni récompense
+            int target = CriteriaCap.bar(data.getProgression(uuid, conf.getFullId()), conf.getAmount(), current.cap);
             if (adv.getProgression(player) != target) {
                 adv.setProgression(player, target, false);
             }
@@ -464,6 +470,16 @@ public class AdvancementManager {
 
     public ConfiguredAdvancement getConfigured(String fullId) {
         return trees.configured.get(fullId);
+    }
+
+    /**
+     * Valeur de la barre (nombre de critères faits chez le client) pour un compteur réel de ce progrès, ou -1 si le
+     * progrès n'est plus dans les arbres chargés.
+     */
+    public int barOf(String fullId, int real) {
+        Trees current = trees;
+        ConfiguredAdvancement conf = current.configured.get(fullId);
+        return conf == null ? -1 : CriteriaCap.bar(real, conf.getAmount(), current.cap);
     }
 
     /** Le progrès d'identifiant « arbre/progrès », sans tenir compte de la casse (commande /shprogress progress). */

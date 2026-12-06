@@ -60,6 +60,20 @@ plugins/SHProgress/
 
 La progression de chaque joueur est dans `playerdata/<uuid>.yml` (`progress:` puis un compteur par progrès, plafonné à sa quantité), écrite toutes les 5 minutes et à la déconnexion.
 
+Clés de `config.yml` sous `affichage:` (toutes se rechargent avec `/shprogress reload`)
+
+| Clé | Rôle |
+|---|---|
+| `delai-onglets-ticks` | Délai entre l'arrivée d'un joueur et l'envoi des arbres à son client |
+| `rafraichissement-secondes` | Intervalle entre deux envois d'une progression en cours ; un progrès terminé part tout de suite |
+| `plafond-criteres` | Nombre maximal de critères envoyés au client par progrès (100 par défaut, 0 = aucun plafond) |
+
+## Barre des progrès
+
+Le client reçoit un critère par unité de la quantité d'un progrès : sans plafond, un progrès de 5 000 pèse 5 000 critères dans chaque envoi de l'onglet. Avec `affichage.plafond-criteres: 100`, il en reçoit au plus 100 et la barre montre le compteur réel ramené proportionnellement : 750 sur 1 500 s'affiche 50/100, 1 499 sur 1 500 s'affiche 99/100, et la barre n'atteint 100/100 qu'au dernier point. Un progrès commencé montre au moins 1. Les compteurs de `playerdata/`, les quantités des arbres, les textes (`description`, messages de commande) et les récompenses restent ceux du jeu : le progrès se termine à sa quantité réelle. Un progrès dont la quantité ne dépasse pas le plafond garde une unité par critère.
+
+La barre d'un joueur est recalculée à partir de son compteur réel à chaque arrivée, et pour les joueurs connectés à chaque `/shprogress reload`, sans toast ni récompense. Changer le plafond ne retire donc aucun progrès terminé et n'en redonne aucune récompense ; une progression gardée par UltimateAdvancementAPI avant le plafond se remet à l'échelle à la prochaine arrivée du joueur.
+
 ## Plusieurs serveurs Opale (SHNetwork)
 
 Avec SHNetwork et `reseau.actif: true`, la progression passe dans la base du réseau : un joueur retrouve ses compteurs en changeant de serveur et la récompense d'un progrès n'est donnée qu'une fois pour tout le réseau. Sans SHNetwork, rien de ce qui suit n'est chargé : le plugin garde ses fichiers `playerdata/` et son fonctionnement d'origine.

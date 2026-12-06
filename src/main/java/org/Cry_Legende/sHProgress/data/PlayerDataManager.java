@@ -44,10 +44,10 @@ public class PlayerDataManager {
     private final Object saveLock = new Object();
 
     /**
-     * Progressions pas encore montrées au client, par joueur. UltimateAdvancementAPI renvoie tout l'onglet (~120 Kio
-     * envoyés, un critère par unité) à chaque mise à jour : on n'affiche donc une progression non terminée qu'au plus
-     * toutes les {@code affichage.rafraichissement-secondes} secondes. Une progression terminée part tout de suite
-     * (toast, récompenses), avec celles qui attendaient : l'onglet n'est renvoyé qu'une fois.
+     * Compteurs réels pas encore montrés au client, par joueur. UltimateAdvancementAPI renvoie tout l'onglet à chaque
+     * mise à jour : on n'affiche donc une progression non terminée qu'au plus toutes les
+     * {@code affichage.rafraichissement-secondes} secondes, et seulement si la barre plafonnée a bougé. Une progression
+     * terminée part tout de suite (toast, récompenses), avec celles qui attendaient : l'onglet n'est renvoyé qu'une fois.
      */
     private final Map<UUID, Map<String, Integer>> pendingVisual = new ConcurrentHashMap<>();
     private static final long DEFAULT_REFRESH_SECONDS = 10L;
@@ -357,7 +357,8 @@ public class PlayerDataManager {
             }
             // celles qui attendaient partent dans la même mise à jour de l'onglet
             Map<String, Integer> pending = pendingVisual.remove(uuid);
-            advancement.setProgression(player, progress);
+            int max = advancement.getMaxProgression();
+            advancement.setProgression(player, max);
             if (pending != null) {
                 pending.remove(advancementId);
                 showPending(player, pending);
@@ -399,13 +400,14 @@ public class PlayerDataManager {
     private void showPending(Player player, Map<String, Integer> pending) {
         for (Map.Entry<String, Integer> entry : pending.entrySet()) {
             Advancement advancement = plugin.getAdvancementManager().getAdvancement(entry.getKey());
-            if (advancement == null) {
+            int bar = plugin.getAdvancementManager().barOf(entry.getKey(), entry.getValue());
+            if (advancement == null || bar < 0) {
                 continue;
             }
             try {
-                // le client montre déjà cette valeur : pas de nouvel envoi de l'onglet entier
-                if (advancement.getProgression(player) != entry.getValue()) {
-                    advancement.setProgression(player, entry.getValue());
+                // la barre plafonnée n'a pas bougé : le client montre déjà cette valeur, pas de nouvel envoi de l'onglet entier
+                if (advancement.getProgression(player) != bar) {
+                    advancement.setProgression(player, bar);
                 }
             } catch (RuntimeException e) {
                 plugin.getLogger().log(Level.WARNING, "Progrès " + entry.getKey() + " non montré à " + player.getName(), e);
