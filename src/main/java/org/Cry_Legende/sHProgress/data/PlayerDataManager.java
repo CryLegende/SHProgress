@@ -54,7 +54,8 @@ public class PlayerDataManager {
 
     /**
      * Mises à jour d'UltimateAdvancementAPI demandées depuis le fil d'une région : l'API n'est sûre que sur le fil
-     * principal. Elles attendent ici, sont jouées au tick suivant, et tout de suite si le joueur part avant.
+     * principal. Elles attendent ici et sont jouées au tick suivant, ou plus tôt : au départ du joueur, avant la
+     * synchronisation de son onglet, à l'arrêt du plugin.
      */
     private final Map<UUID, Queue<Runnable>> deferred = new ConcurrentHashMap<>();
 
@@ -193,8 +194,6 @@ public class PlayerDataManager {
     }
 
     public void saveAll() {
-        // récompenses gagnées pendant le dernier tick : données avant que l'API ne soit arrêtée
-        deferred.keySet().forEach(this::runDeferred);
         if (net != null) {
             net.flushAll();
             return;
@@ -372,8 +371,17 @@ public class PlayerDataManager {
         }
     }
 
+    /**
+     * Joue toutes les mises à jour laissées par les fils des régions. À l'arrêt du plugin, c'est à PluginDisableEvent
+     * qu'elles passent : UltimateAdvancementAPI retire les onglets du plugin à cet événement (HIGHEST), et dans onDisable
+     * le plugin n'est plus actif, le toast ne peut plus être programmé et la récompense ne part pas.
+     */
+    public void runAllDeferred() {
+        deferred.keySet().forEach(this::runDeferred);
+    }
+
     /** Joue sur le fil principal les mises à jour que les fils des régions ont laissées pour ce joueur. */
-    private void runDeferred(UUID uuid) {
+    public void runDeferred(UUID uuid) {
         Queue<Runnable> queue = deferred.get(uuid);
         if (queue == null) {
             return;

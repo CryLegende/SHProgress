@@ -6,12 +6,16 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.server.PluginDisableEvent;
+import org.bukkit.plugin.Plugin;
 
 public class PlayerConnectionListener implements Listener {
 
+    private final Plugin plugin;
     private final PlayerDataManager dataManager;
 
-    public PlayerConnectionListener(PlayerDataManager dataManager) {
+    public PlayerConnectionListener(Plugin plugin, PlayerDataManager dataManager) {
+        this.plugin = plugin;
         this.dataManager = dataManager;
     }
 
@@ -26,5 +30,14 @@ public class PlayerConnectionListener implements Listener {
     public void onPlayerQuit(PlayerQuitEvent event) {
         // Sauvegarde et retire les données du joueur du cache
         dataManager.unloadPlayerData(event.getPlayer().getUniqueId());
+    }
+
+    // Arrêt ou rechargement du plugin : PluginDisableEvent part avant onDisable. En LOWEST, avant UltimateAdvancementAPI
+    // (HIGHEST) qui retire alors les onglets du plugin : les progrès terminés au dernier tick donnent encore leur récompense.
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPluginDisable(PluginDisableEvent event) {
+        if (event.getPlugin() == plugin) {
+            dataManager.runAllDeferred();
+        }
     }
 }

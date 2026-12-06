@@ -205,7 +205,7 @@ public final class SHProgress extends JavaPlugin {
 
     private void registerListeners() {
         PluginManager pm = getServer().getPluginManager();
-        pm.registerEvents(new PlayerConnectionListener(playerDataManager), this);
+        pm.registerEvents(new PlayerConnectionListener(this, playerDataManager), this);
         pm.registerEvents(new BlockBreakListener(this), this);
         pm.registerEvents(new BlockPlaceListener(this), this);
         pm.registerEvents(new CraftItemListener(this), this);

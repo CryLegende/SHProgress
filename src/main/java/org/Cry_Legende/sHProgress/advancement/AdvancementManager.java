@@ -53,7 +53,8 @@ public class AdvancementManager {
         void finish() {
             Map<String, List<ConfiguredAdvancement>> byType = new HashMap<>();
             for (ConfiguredAdvancement adv : configured.values()) {
-                configuredLower.put(adv.getFullId().toLowerCase(Locale.ROOT), adv);
+                // putIfAbsent : à casse près, le premier progrès chargé l'emporte, comme la recherche linéaire d'avant
+                configuredLower.putIfAbsent(adv.getFullId().toLowerCase(Locale.ROOT), adv);
                 if (registered.containsKey(adv.getFullId())) {
                     byTab.computeIfAbsent(adv.getTabId(), k -> new ArrayList<>()).add(adv);
                     byType.computeIfAbsent(adv.getType(), k -> new ArrayList<>()).add(adv);
@@ -331,9 +332,12 @@ public class AdvancementManager {
         if (root == null) {
             return;
         }
-        root.grant(player, false);
         PlayerDataManager data = plugin.getPlayerDataManager();
         UUID uuid = player.getUniqueId();
+        // Un progrès terminé au tick précédent passe d'abord, avec son toast et sa récompense : la synchronisation
+        // silencieuse poserait sinon la valeur finale, et la mise à jour en attente ne changerait plus rien
+        data.runDeferred(uuid);
+        root.grant(player, false);
         if (!data.loadIfAbsent(uuid)) {
             // Progression pas encore lue en base : elle est poussée à son arrivée (syncAwaiting)
             awaitingData.computeIfAbsent(uuid, k -> ConcurrentHashMap.newKeySet()).add(tabId);
