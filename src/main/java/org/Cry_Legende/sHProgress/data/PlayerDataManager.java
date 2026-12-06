@@ -358,6 +358,12 @@ public class PlayerDataManager {
             // celles qui attendaient partent dans la même mise à jour de l'onglet
             Map<String, Integer> pending = pendingVisual.remove(uuid);
             int max = advancement.getMaxProgression();
+            // L'API ne donne le toast et la récompense que si la valeur qu'elle a gardée était sous le maximum. Une valeur
+            // d'avant le plafond (ou d'une autre quantité) peut déjà y être, et la barre la lit alors comme terminée : elle
+            // est ramenée sous le maximum, sans bruit, juste avant la vraie fin.
+            if (advancement.getProgression(player) >= max) {
+                advancement.setProgression(player, max - 1, false);
+            }
             advancement.setProgression(player, max);
             if (pending != null) {
                 pending.remove(advancementId);
