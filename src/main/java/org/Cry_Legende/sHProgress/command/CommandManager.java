@@ -228,9 +228,7 @@ public class CommandManager implements CommandExecutor, TabCompleter {
             send(sender, "player-offline", "%player%", playerName);
             return true;
         }
-        ConfiguredAdvancement advConfig = advancementManager.getConfiguredAdvancements().stream()
-            .filter(adv -> adv.getFullId().equalsIgnoreCase(advancementId))
-            .findFirst().orElse(null);
+        ConfiguredAdvancement advConfig = advancementManager.findConfigured(advancementId);
 
         if (advConfig == null) {
             send(sender, "unknown-advancement", "%advancement%", advancementId);

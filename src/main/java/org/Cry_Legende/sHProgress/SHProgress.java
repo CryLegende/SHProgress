@@ -13,6 +13,8 @@ import org.Cry_Legende.sHProgress.network.ShNetworkBus;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.permissions.Permission;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -22,6 +24,12 @@ import java.util.logging.Level;
 
 public final class SHProgress extends JavaPlugin {
 
+    /**
+     * Fil principal du serveur, relevé à l'activation. Avec les ticks de mondes et de régions en parallèle (DivineMC),
+     * les fils des régions sont aussi des fils de tick : Bukkit.isPrimaryThread() y répond vrai, il ne sert donc pas
+     * à les distinguer. UltimateAdvancementAPI n'est sûre que sur le fil principal.
+     */
+    private static volatile Thread serverThread;
     private static SHProgress instance;
     private AdvancementMain advancementMain;
     private UltimateAdvancementAPI api;
@@ -33,9 +41,35 @@ public final class SHProgress extends JavaPlugin {
     // Non nul seulement avec SHNetwork : progression en base partagée entre les serveurs
     private NetworkProgress network;
 
+    /** Vrai uniquement sur le fil principal du serveur (jamais sur le fil d'un monde ou d'une région). */
+    public static boolean onServerThread() {
+        return Thread.currentThread() == serverThread;
+    }
+
+    /** Exécute la tâche sur le fil principal : tout de suite si on y est, sinon au prochain tick. */
+    public void runOnServerThread(Runnable task) {
+        if (onServerThread()) {
+            task.run();
+            return;
+        }
+        try {
+            getServer().getScheduler().runTask(this, task);
+        } catch (IllegalPluginAccessException stopping) {
+            // plugin en cours d'arrêt : plus rien à montrer
+        }
+    }
+
     @Override
     public void onEnable() {
         instance = this;
+        serverThread = Thread.currentThread();
+        // Un chargement à chaud n'enregistre pas les permissions de plugin.yml : on déclare celles qui manquent
+        PluginManager pluginManager = getServer().getPluginManager();
+        for (Permission permission : getPluginMeta().getPermissions()) {
+            if (pluginManager.getPermission(permission.getName()) == null) {
+                pluginManager.addPermission(permission);
+            }
+        }
         // Un fichier illisible n'empêche pas le démarrage : les valeurs du jar servent jusqu'au prochain reload
         try {
             config = ConfigFiles.read(this, "config.yml");
@@ -57,7 +91,6 @@ public final class SHProgress extends JavaPlugin {
             this.advancementMain = new AdvancementMain(this);
             advancementMain.load();
             advancementMain.enableInMemory();
-        } else {
         }
 
         this.api = UltimateAdvancementAPI.getInstance(this);
@@ -91,6 +124,11 @@ public final class SHProgress extends JavaPlugin {
             getLogger().warning("Impossible de cacher les progrès vanilla : " + e.getMessage());
         }
 
+        // Rechargement du plugin avec des joueurs connectés : ils ne déclenchent plus PlayerLoadingCompletedEvent, leurs onglets
+        // repartent d'ici
+        if (!getServer().getOnlinePlayers().isEmpty()) {
+            advancementManager.syncOnlinePlayers();
+        }
     }
 
     @Override

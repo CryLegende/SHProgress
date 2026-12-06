@@ -12,12 +12,18 @@ import org.bukkit.scheduler.BukkitRunnable;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.logging.Level;
 
 public class PlayerDataManager {
 
@@ -40,10 +46,17 @@ public class PlayerDataManager {
     /**
      * Progressions pas encore montrées au client, par joueur. UltimateAdvancementAPI renvoie tout l'onglet (~120 Kio
      * envoyés, un critère par unité) à chaque mise à jour : on n'affiche donc une progression non terminée qu'au plus
-     * toutes les {@link #VISUAL_FLUSH_TICKS} ticks. Une progression terminée part tout de suite (toast, récompenses).
+     * toutes les {@code affichage.rafraichissement-secondes} secondes. Une progression terminée part tout de suite
+     * (toast, récompenses), avec celles qui attendaient : l'onglet n'est renvoyé qu'une fois.
      */
     private final Map<UUID, Map<String, Integer>> pendingVisual = new ConcurrentHashMap<>();
-    private static final long VISUAL_FLUSH_TICKS = 20L * 10;
+    private static final long DEFAULT_REFRESH_SECONDS = 10L;
+
+    /**
+     * Mises à jour d'UltimateAdvancementAPI demandées depuis le fil d'une région : l'API n'est sûre que sur le fil
+     * principal. Elles attendent ici, sont jouées au tick suivant, et tout de suite si le joueur part avant.
+     */
+    private final Map<UUID, Queue<Runnable>> deferred = new ConcurrentHashMap<>();
 
     // Non nul seulement avec SHNetwork : progression en base partagée, lue à l'arrivée du joueur
     private NetworkProgress net;
@@ -55,7 +68,7 @@ public class PlayerDataManager {
             dataFolder.mkdirs();
         }
         startAutoSaveTask();
-        startVisualFlushTask();
+        scheduleVisualFlush();
     }
 
     // --- LOGIQUE DE CONNEXION / DÉCONNEXION ---
@@ -90,9 +103,13 @@ public class PlayerDataManager {
     }
 
     public void loadPlayerData(UUID uuid) {
-        File playerFile = new File(dataFolder, uuid.toString() + ".yml");
-        Map<String, Integer> progressMap = new ConcurrentHashMap<>();
+        playerProgressCache.put(uuid, readCounters(uuid));
+    }
 
+    /** Compteurs du fichier du joueur (vide s'il n'en a pas), dans une carte que plusieurs fils peuvent modifier. */
+    private Map<String, Integer> readCounters(UUID uuid) {
+        Map<String, Integer> progressMap = new ConcurrentHashMap<>();
+        File playerFile = new File(dataFolder, uuid.toString() + ".yml");
         if (playerFile.exists()) {
             FileConfiguration config = YamlConfiguration.loadConfiguration(playerFile);
             ConfigurationSection progressSection = config.getConfigurationSection("progress");
@@ -102,7 +119,7 @@ public class PlayerDataManager {
                 }
             }
         }
-        playerProgressCache.put(uuid, progressMap);
+        return progressMap;
     }
 
     /**
@@ -118,7 +135,8 @@ public class PlayerDataManager {
         if (net != null) {
             return false;
         }
-        loadPlayerData(uuid);
+        // computeIfAbsent : deux fils qui arrivent ici en même temps gardent la même carte, aucun compteur n'est écrasé
+        playerProgressCache.computeIfAbsent(uuid, this::readCounters);
         return true;
     }
 
@@ -127,6 +145,10 @@ public class PlayerDataManager {
         if (progressMap == null) {
             return; // Pas de données à sauvegarder
         }
+        writeFile(uuid, progressMap);
+    }
+
+    private void writeFile(UUID uuid, Map<String, Integer> progressMap) {
         synchronized (saveLock) {
             dirty.remove(uuid);
 
@@ -134,15 +156,26 @@ public class PlayerDataManager {
             FileConfiguration config = new YamlConfiguration();
             config.set("progress", new HashMap<>(progressMap));
 
+            // écrit à côté puis déplacé : un arrêt brutal ne laisse jamais un fichier de joueur à moitié écrit
+            File temp = new File(dataFolder, uuid + ".yml.tmp");
             try {
-                config.save(playerFile);
+                config.save(temp);
+                try {
+                    Files.move(temp.toPath(), playerFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temp.toPath(), playerFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
             } catch (IOException e) {
                 plugin.getLogger().severe("Impossible de sauvegarder les données du joueur " + uuid + " : " + e.getMessage());
+                temp.delete();
             }
         }
     }
 
     public void unloadPlayerData(UUID uuid) {
+        // Une récompense déjà gagnée se donne avant le départ : le joueur est encore là pour la recevoir
+        runDeferred(uuid);
+        deferred.remove(uuid);
         // Rien à montrer à un joueur parti : la progression enregistrée est repoussée à sa prochaine connexion
         pendingVisual.remove(uuid);
         plugin.getAdvancementManager().forgetAwaiting(uuid);
@@ -152,13 +185,16 @@ public class PlayerDataManager {
             playerProgressCache.remove(uuid);
             return;
         }
-        if (playerProgressCache.containsKey(uuid)) {
-            savePlayerData(uuid);
-            playerProgressCache.remove(uuid);
+        // retiré avant d'être écrit : un compteur qui arrive après n'est plus perdu entre l'écriture et le retrait
+        Map<String, Integer> progressMap = playerProgressCache.remove(uuid);
+        if (progressMap != null) {
+            writeFile(uuid, progressMap);
         }
     }
 
     public void saveAll() {
+        // récompenses gagnées pendant le dernier tick : données avant que l'API ne soit arrêtée
+        deferred.keySet().forEach(this::runDeferred);
         if (net != null) {
             net.flushAll();
             return;
@@ -235,86 +271,164 @@ public class PlayerDataManager {
         return getProgression(uuid, advConfig.getFullId()) >= advConfig.getAmount();
     }
 
-    public void setProgression(UUID uuid, String advancementId, int newProgress) {
-        // Jamais de carte vide à la place du fichier (joueur déjà connecté lors d'un rechargement du plugin)
-        if (!loadIfAbsent(uuid)) {
-            return;
-        }
-        playerProgressCache.get(uuid).put(advancementId, newProgress);
-        if (net == null) {
-            dirty.add(uuid);
-        }
-
-        // Mise à jour visuelle via l'API (toast et récompenses si le progrès est terminé)
-        Advancement advancement = plugin.getAdvancementManager().getAdvancement(advancementId);
-        Player player = plugin.getServer().getPlayer(uuid);
-        if (advancement != null && player != null) {
-            ConfiguredAdvancement conf = plugin.getAdvancementManager().getConfigured(advancementId);
-            boolean completed = conf == null || newProgress >= conf.getAmount();
-            if (completed) {
-                Map<String, Integer> pending = pendingVisual.get(uuid);
-                if (pending != null) {
-                    pending.remove(advancementId);
-                }
-                advancement.setProgression(player, newProgress);
-            } else {
-                pendingVisual.computeIfAbsent(uuid, k -> new ConcurrentHashMap<>()).put(advancementId, newProgress);
-            }
-        }
-    }
-
     /**
-     * Montre au client les progressions en attente. Sur le thread principal (appels UltimateAdvancementAPI) ; les
-     * progressions d'un même passage partent dans un seul paquet (UltimateAdvancementAPI les regroupe par tick).
+     * Ajoute {@code amount} au compteur, sans dépasser {@code max} ni descendre sous 0, en une seule opération : deux
+     * fils qui comptent en même temps pour le même joueur n'écrasent jamais l'un l'autre.
+     *
+     * @return {valeur avant, valeur après}
      */
-    private void startVisualFlushTask() {
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                for (UUID uuid : pendingVisual.keySet()) {
-                    Map<String, Integer> pending = pendingVisual.remove(uuid);
-                    Player player = plugin.getServer().getPlayer(uuid);
-                    if (pending == null || player == null) {
-                        continue;
-                    }
-                    for (Map.Entry<String, Integer> entry : pending.entrySet()) {
-                        Advancement advancement = plugin.getAdvancementManager().getAdvancement(entry.getKey());
-                        if (advancement != null) {
-                            advancement.setProgression(player, entry.getValue());
-                        }
-                    }
-                }
-            }
-        }.runTaskTimer(plugin, VISUAL_FLUSH_TICKS, VISUAL_FLUSH_TICKS);
+    static int[] addCapped(Map<String, Integer> progress, String id, int amount, int max) {
+        int[] change = new int[2];
+        progress.compute(id, (key, value) -> {
+            int before = value == null ? 0 : value;
+            int after = before >= max ? before : Math.max(0, Math.min((int) Math.min((long) before + amount, Integer.MAX_VALUE), max));
+            change[0] = before;
+            change[1] = after;
+            return value == null && after == 0 ? null : after;
+        });
+        return change;
     }
 
     /**
-     * Rien ne compte tant que le progrès parent n'est pas terminé.
+     * Rien ne compte tant que le progrès parent n'est pas terminé. Peut être appelé depuis n'importe quel fil (les
+     * événements de jeu arrivent des fils des régions) ; ce qui touche UltimateAdvancementAPI repasse par le fil principal.
      */
     public void incrementProgression(Player player, ConfiguredAdvancement advConfig, int amount) {
         UUID uuid = player.getUniqueId();
-        if (!loadIfAbsent(uuid)) {
-            return; // progression pas encore lue en base : rien ne compte avant son arrivée
+        Map<String, Integer> progress = playerProgressCache.get(uuid);
+        if (progress == null) {
+            // un joueur déjà parti ne recharge pas son fichier en mémoire (rien ne l'en retirerait plus)
+            if (!player.isOnline() || !loadIfAbsent(uuid)) {
+                return; // ou progression pas encore lue en base : rien ne compte avant son arrivée
+            }
+            progress = playerProgressCache.get(uuid);
+            if (progress == null) {
+                return;
+            }
         }
-        if (!"root".equals(advConfig.getParentId())) {
-            ConfiguredAdvancement parent = plugin.getAdvancementManager().getConfigured(advConfig.getTabId() + "/" + advConfig.getParentId());
-            if (parent == null || !isCompleted(uuid, parent)) {
+        String fullId = advConfig.getFullId();
+        int maxProgress = advConfig.getAmount();
+        Integer current = progress.get(fullId);
+        if (current != null && current >= maxProgress) {
+            return; // Déjà complété : le cas courant d'un grand compteur terminé
+        }
+        String parentId = advConfig.getParentFullId();
+        if (parentId != null) {
+            ConfiguredAdvancement parent = plugin.getAdvancementManager().getConfigured(parentId);
+            if (parent == null || progress.getOrDefault(parentId, 0) < parent.getAmount()) {
                 return;
             }
         }
 
-        String fullId = advConfig.getFullId();
-        int currentProgress = getProgression(uuid, fullId);
-        int maxProgress = advConfig.getAmount();
-        if (currentProgress >= maxProgress) {
-            return; // Déjà complété
+        int[] change = addCapped(progress, fullId, amount, maxProgress);
+        if (change[1] == change[0]) {
+            return;
         }
-
-        int next = Math.min(currentProgress + amount, maxProgress);
         if (net != null) {
-            net.recordGain(uuid, fullId, next - currentProgress, maxProgress);
+            net.recordGain(uuid, fullId, change[1] - change[0], maxProgress);
+        } else {
+            dirty.add(uuid);
         }
-        setProgression(uuid, fullId, next);
+        show(uuid, fullId, change[1], change[1] >= maxProgress);
+    }
+
+    // --- AFFICHAGE CHEZ LE CLIENT (UltimateAdvancementAPI) ---
+
+    /**
+     * Montre au client une progression déjà comptée : toast et récompenses tout de suite si le progrès est terminé,
+     * sinon au prochain passage de l'affichage groupé.
+     */
+    private void show(UUID uuid, String advancementId, int progress, boolean completed) {
+        if (!completed) {
+            if (plugin.getAdvancementManager().getAdvancement(advancementId) != null) {
+                // compute : la carte retirée par le passage de l'affichage ne reçoit plus rien après coup
+                pendingVisual.compute(uuid, (key, pending) -> {
+                    Map<String, Integer> map = pending != null ? pending : new HashMap<>();
+                    map.put(advancementId, progress);
+                    return map;
+                });
+            }
+            return;
+        }
+        Runnable grant = () -> {
+            Player player = plugin.getServer().getPlayer(uuid);
+            Advancement advancement = plugin.getAdvancementManager().getAdvancement(advancementId);
+            if (player == null || advancement == null) {
+                return;
+            }
+            // celles qui attendaient partent dans la même mise à jour de l'onglet
+            Map<String, Integer> pending = pendingVisual.remove(uuid);
+            advancement.setProgression(player, progress);
+            if (pending != null) {
+                pending.remove(advancementId);
+                showPending(player, pending);
+            }
+        };
+        if (SHProgress.onServerThread()) {
+            grant.run();
+        } else {
+            deferred.computeIfAbsent(uuid, k -> new ConcurrentLinkedQueue<>()).add(grant);
+            plugin.runOnServerThread(() -> runDeferred(uuid));
+        }
+    }
+
+    /** Joue sur le fil principal les mises à jour que les fils des régions ont laissées pour ce joueur. */
+    private void runDeferred(UUID uuid) {
+        Queue<Runnable> queue = deferred.get(uuid);
+        if (queue == null) {
+            return;
+        }
+        Runnable task;
+        while ((task = queue.poll()) != null) {
+            try {
+                task.run();
+            } catch (RuntimeException e) {
+                plugin.getLogger().log(Level.WARNING, "Progrès non montré à " + uuid, e);
+            }
+        }
+    }
+
+    private void showPending(Player player, Map<String, Integer> pending) {
+        for (Map.Entry<String, Integer> entry : pending.entrySet()) {
+            Advancement advancement = plugin.getAdvancementManager().getAdvancement(entry.getKey());
+            if (advancement == null) {
+                continue;
+            }
+            try {
+                // le client montre déjà cette valeur : pas de nouvel envoi de l'onglet entier
+                if (advancement.getProgression(player) != entry.getValue()) {
+                    advancement.setProgression(player, entry.getValue());
+                }
+            } catch (RuntimeException e) {
+                plugin.getLogger().log(Level.WARNING, "Progrès " + entry.getKey() + " non montré à " + player.getName(), e);
+            }
+        }
+    }
+
+    /**
+     * Passage de l'affichage groupé, sur le fil principal. Le délai suivant est relu à chaque passage : il se règle
+     * avec /shprogress reload.
+     */
+    private void scheduleVisualFlush() {
+        long seconds = Math.max(1L, plugin.getConfig().getLong("affichage.rafraichissement-secondes", DEFAULT_REFRESH_SECONDS));
+        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+            try {
+                flushVisual();
+            } finally {
+                scheduleVisualFlush();
+            }
+        }, seconds * 20L);
+    }
+
+    private void flushVisual() {
+        for (UUID uuid : pendingVisual.keySet()) {
+            Map<String, Integer> pending = pendingVisual.remove(uuid);
+            Player player = plugin.getServer().getPlayer(uuid);
+            if (pending == null || player == null) {
+                continue;
+            }
+            showPending(player, pending);
+        }
     }
 
     // --- TÂCHE DE SAUVEGARDE AUTOMATIQUE ---

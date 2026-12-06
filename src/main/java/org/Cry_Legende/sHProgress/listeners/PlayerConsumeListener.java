@@ -4,7 +4,6 @@ import org.Cry_Legende.sHProgress.SHProgress;
 import org.Cry_Legende.sHProgress.advancement.AdvancementManager;
 import org.Cry_Legende.sHProgress.advancement.ConfiguredAdvancement;
 import org.Cry_Legende.sHProgress.data.PlayerDataManager;
-import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -22,13 +21,13 @@ public class PlayerConsumeListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlayerConsume(PlayerItemConsumeEvent event) {
+        ConfiguredAdvancement[] targets = manager.lookup("consume", event.getItem().getType().name());
+        if (targets.length == 0) {
+            return;
+        }
         Player player = event.getPlayer();
-        Material consumedItemType = event.getItem().getType();
-
-        for (ConfiguredAdvancement advConfig : manager.getByType("consume")) {
-            if (advConfig.matchesExact(consumedItemType.name())) {
-                dataManager.incrementProgression(player, advConfig, 1);
-            }
+        for (ConfiguredAdvancement advConfig : targets) {
+            dataManager.incrementProgression(player, advConfig, 1);
         }
     }
 }

@@ -3,7 +3,8 @@ package org.Cry_Legende.sHProgress.advancement;
 import org.bukkit.configuration.ConfigurationSection;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -14,9 +15,12 @@ public class ConfiguredAdvancement {
     private final String id;
     private final String type;
     private final String value;
-    private final Set<String> values = new HashSet<>();
+    private final Set<String> values;
     private final int amount;
     private final String parentId;
+    // Identifiants complets, calculés une fois : le chemin de chaque événement ne concatène plus de texte
+    private final String fullId;
+    private final String parentFullId;
 
     // Display
     private final String displayName;
@@ -37,11 +41,13 @@ public class ConfiguredAdvancement {
         this.id = id;
         this.type = config.getString("type", "impossible").toLowerCase(Locale.ROOT);
         this.value = config.getString("value", "none");
+        Set<String> names = new LinkedHashSet<>();
         for (String raw : value.split(",")) {
             // « minecraft:oak_log » (identifiant du jeu) vaut OAK_LOG
             String name = raw.trim().toUpperCase(Locale.ROOT);
-            values.add(name.startsWith("MINECRAFT:") ? name.substring("MINECRAFT:".length()) : name);
+            names.add(name.startsWith("MINECRAFT:") ? name.substring("MINECRAFT:".length()) : name);
         }
+        this.values = Collections.unmodifiableSet(names);
         this.amount = Math.max(1, config.getInt("amount", 1));
 
         String parent = null;
@@ -55,6 +61,8 @@ public class ConfiguredAdvancement {
         }
         // Format "<arbre>.<progrès>" (ex: tree.charbon)
         this.parentId = parent == null ? "root" : parent.substring(parent.indexOf('.') + 1);
+        this.fullId = tabId + "/" + id;
+        this.parentFullId = "root".equals(parentId) ? null : tabId + "/" + parentId;
 
         ConfigurationSection display = config.getConfigurationSection("display");
         if (display == null) {
@@ -95,23 +103,19 @@ public class ConfiguredAdvancement {
         }
     }
 
-    /**
-     * "any" accepte tout ; sinon compare au nom du Material / EntityType (insensible à la casse).
-     */
-    public boolean matches(String name) {
-        return values.contains("ANY") || values.contains(name.toUpperCase(Locale.ROOT));
-    }
-
-    /**
-     * Nom exact parmi les valeurs listées, sans le mot-clé "any" (blockplace, consume).
-     */
-    public boolean matchesExact(String name) {
-        return values.contains(name.toUpperCase(Locale.ROOT));
+    /** Noms (en majuscules) listés dans « value », sans « minecraft: ». */
+    public Set<String> getValues() {
+        return values;
     }
 
     // Getters
     public String getFullId() {
-        return tabId + "/" + id;
+        return fullId;
+    }
+
+    /** Identifiant complet du progrès parent, ou null quand le parent est la racine de l'arbre. */
+    public String getParentFullId() {
+        return parentFullId;
     }
 
     public String getTabId() {

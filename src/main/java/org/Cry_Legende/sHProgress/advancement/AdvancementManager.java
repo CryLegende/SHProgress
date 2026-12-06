@@ -22,19 +22,52 @@ import org.bukkit.entity.Player;
 import java.io.File;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
 
 public class AdvancementManager {
 
+    /** Types d'objectif dont le mot-clé « any » compte pour tout nom de bloc, d'objet ou de créature. */
+    private static final Set<String> TYPES_WITH_ANY = Set.of("blockbreak", "craftitem", "killentity");
+
+    /**
+     * Tout ce que les arbres chargés ont produit. Un rechargement construit un nouvel exemplaire à côté puis le
+     * publie d'un coup : les événements lus depuis plusieurs fils ne voient jamais des tables à moitié remplies.
+     */
+    private static final class Trees {
+        static final Trees EMPTY = new Trees();
+
+        final Map<String, ConfiguredAdvancement> configured = new LinkedHashMap<>();
+        // identifiant en minuscules -> progrès, pour /shprogress progress qui ignore la casse
+        final Map<String, ConfiguredAdvancement> configuredLower = new HashMap<>();
+        final Map<String, Advancement> registered = new HashMap<>();
+        // progrès chargés de chaque arbre, dans l'ordre des fichiers
+        final Map<String, List<ConfiguredAdvancement>> byTab = new HashMap<>();
+        // un index par type d'objectif (blockbreak, killentity...) pour ne pas tout parcourir à chaque événement
+        final Map<String, ObjectiveIndex> index = new HashMap<>();
+        final Map<String, RootAdvancement> roots = new HashMap<>();
+        final Map<String, AdvancementTab> tabs = new HashMap<>();
+        /** Condition « A == B » ou « A != B » (placeholders du joueur) pour montrer un onglet ; absente = toujours. */
+        final Map<String, String> showIf = new HashMap<>();
+
+        /** Dernière étape du chargement : classe les progrès enregistrés par arbre et par type d'objectif. */
+        void finish() {
+            Map<String, List<ConfiguredAdvancement>> byType = new HashMap<>();
+            for (ConfiguredAdvancement adv : configured.values()) {
+                configuredLower.put(adv.getFullId().toLowerCase(Locale.ROOT), adv);
+                if (registered.containsKey(adv.getFullId())) {
+                    byTab.computeIfAbsent(adv.getTabId(), k -> new ArrayList<>()).add(adv);
+                    byType.computeIfAbsent(adv.getType(), k -> new ArrayList<>()).add(adv);
+                }
+            }
+            byType.forEach((type, list) -> index.put(type, ObjectiveIndex.build(list, TYPES_WITH_ANY.contains(type))));
+        }
+    }
+
+    private static final ConfiguredAdvancement[] NO_ADVANCEMENTS = new ConfiguredAdvancement[0];
+
     private final SHProgress plugin;
     private final UltimateAdvancementAPI api;
-    private final Map<String, ConfiguredAdvancement> configuredAdvancements = new LinkedHashMap<>();
-    private final Map<String, Advancement> registeredAdvancements = new HashMap<>();
-    // Progrès par type d'objectif (blockbreak, killentity...) pour ne pas tout parcourir à chaque événement
-    private final Map<String, List<ConfiguredAdvancement>> byType = new HashMap<>();
-    private final Map<String, RootAdvancement> roots = new HashMap<>();
-    private final Map<String, AdvancementTab> tabs = new HashMap<>();
-    /** Condition « A == B » ou « A != B » (placeholders du joueur) pour montrer un onglet ; absente = toujours. */
-    private final Map<String, String> showIf = new HashMap<>();
+    private volatile Trees trees = Trees.EMPTY;
     // Avec SHNetwork : onglets que le client a fini de charger avant que la progression soit lue en base
     private final Map<UUID, Set<String>> awaitingData = new ConcurrentHashMap<>();
 
@@ -44,40 +77,36 @@ public class AdvancementManager {
     }
 
     public void loadAdvancementTrees() {
-        if (!registeredAdvancements.isEmpty()) {
+        if (!trees.registered.isEmpty()) {
             api.unregisterPluginAdvancementTabs();
         }
-        configuredAdvancements.clear();
-        registeredAdvancements.clear();
-        byType.clear();
-        roots.clear();
-        tabs.clear();
+        // construit à part, publié d'un coup : un événement lu pendant le rechargement voit l'ancien état ou le nouveau
+        Trees next = new Trees();
 
         File treesFolder = new File(plugin.getDataFolder(), "trees");
         if (!treesFolder.exists() || !treesFolder.isDirectory()) {
             plugin.getLogger().severe("Le dossier 'trees' est introuvable. Impossible de charger les progrès.");
+            trees = next;
             return;
         }
 
-        File[] treeFiles = treesFolder.listFiles((dir, name) -> name.toLowerCase().endsWith(".yml"));
+        File[] treeFiles = treesFolder.listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).endsWith(".yml"));
         if (treeFiles == null || treeFiles.length == 0) {
             plugin.getLogger().info("Aucun fichier d'arbre (.yml) trouvé dans le dossier /trees/. Aucun progrès ne sera chargé.");
+            trees = next;
             return;
         }
 
         for (File treeFile : treeFiles) {
-            loadSingleTree(treeFile);
+            loadSingleTree(treeFile, next);
         }
-        for (ConfiguredAdvancement adv : configuredAdvancements.values()) {
-            if (registeredAdvancements.containsKey(adv.getFullId())) {
-                byType.computeIfAbsent(adv.getType(), k -> new ArrayList<>()).add(adv);
-            }
-        }
+        next.finish();
+        trees = next;
 
-        plugin.getLogger().info("Chargement de " + (registeredAdvancements.size() - roots.size()) + " progrès terminé pour " + roots.size() + " arbres.");
+        plugin.getLogger().info("Chargement de " + (next.registered.size() - next.roots.size()) + " progrès terminé pour " + next.roots.size() + " arbres.");
     }
 
-    private void loadSingleTree(File treeFile) {
+    private void loadSingleTree(File treeFile, Trees next) {
         String tabId = treeFile.getName().replace(".yml", "");
         FileConfiguration config = YamlConfiguration.loadConfiguration(treeFile);
 
@@ -100,12 +129,12 @@ public class AdvancementManager {
                 ConfiguredAdvancement configuredAdv = new ConfiguredAdvancement(tabId, key, advSection);
                 checkNames(treeFile.getName(), key, configuredAdv);
                 advancementsToProcess.add(configuredAdv);
-                this.configuredAdvancements.put(configuredAdv.getFullId(), configuredAdv);
+                next.configured.put(configuredAdv.getFullId(), configuredAdv);
             }
         }
         Map<String, float[]> positions = layout(advancementsToProcess);
 
-        showIf.put(tabId, options.getString("afficher-si", ""));
+        next.showIf.put(tabId, options.getString("afficher-si", ""));
         AdvancementTab tab = api.createAdvancementTab(tabId);
         float[] rootPos = positions.getOrDefault("root", new float[]{0, 0});
         AdvancementDisplay rootDisplay = new AdvancementDisplay.Builder(material(options.getString("item", "OAK_SAPLING")), color(options.getString("display_name", "Arbre de Progrès")))
@@ -115,8 +144,8 @@ public class AdvancementManager {
             .build();
 
         RootAdvancement root = new RootAdvancement(tab, "root", rootDisplay, options.getString("minecraft-gui-background", "textures/block/stone.png"));
-        registeredAdvancements.put(tabId + "/root", root);
-        roots.put(tabId, root);
+        next.registered.put(tabId + "/root", root);
+        next.roots.put(tabId, root);
 
         Set<BaseAdvancement> childAdvancements = new HashSet<>();
         int lastSize;
@@ -125,7 +154,7 @@ public class AdvancementManager {
             Iterator<ConfiguredAdvancement> iterator = advancementsToProcess.iterator();
             while (iterator.hasNext()) {
                 ConfiguredAdvancement confAdv = iterator.next();
-                Advancement parent = registeredAdvancements.get(tabId + "/" + confAdv.getParentId());
+                Advancement parent = next.registered.get(tabId + "/" + confAdv.getParentId());
                 if (parent == null) {
                     continue;
                 }
@@ -150,15 +179,11 @@ public class AdvancementManager {
                     @Override
                     public void giveReward(Player player) {
                         // Avec SHNetwork, la récompense n'est donnée que si ce serveur la réserve en base
-                        plugin.getPlayerDataManager().giveReward(player, confAdv.getFullId(), () -> {
-                            confAdv.getRewardCommands().forEach(cmd ->
-                                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("%player%", player.getName())));
-                            confAdv.getRewardMessages().forEach(msg -> player.sendMessage(color(msg.replace("%player%", player.getName()))));
-                        });
+                        plugin.getPlayerDataManager().giveReward(player, confAdv.getFullId(), () -> pay(player, confAdv));
                     }
                 };
                 childAdvancements.add(advancement);
-                registeredAdvancements.put(confAdv.getFullId(), advancement);
+                next.registered.put(confAdv.getFullId(), advancement);
                 iterator.remove();
             }
         } while (lastSize > advancementsToProcess.size() && !advancementsToProcess.isEmpty());
@@ -169,7 +194,7 @@ public class AdvancementManager {
         }
 
         tab.registerAdvancements(root, childAdvancements);
-        tabs.put(tabId, tab);
+        next.tabs.put(tabId, tab);
         // L'onglet part chez le client après le terrain : un onglet pèse jusqu'à ~450 Kio et partait juste avant le
         // premier chunk. UltimateAdvancementAPI renvoie l'onglet entier à chaque changement de progression, même pas
         // encore affiché : la synchronisation attend donc aussi, puis le client reçoit l'état final en une fois.
@@ -181,7 +206,7 @@ public class AdvancementManager {
                     return;
                 }
                 syncPlayer(player, tabId);
-                show(player, tabId, tab);
+                show(trees, player, tabId, tab);
             };
             if (delay == 0) {
                 sync.run();
@@ -191,11 +216,35 @@ public class AdvancementManager {
         });
     }
 
+    /**
+     * Récompense d'un progrès terminé, sur le fil principal. Une commande qui échoue ou vide n'empêche pas les
+     * suivantes ni les messages.
+     */
+    private void pay(Player player, ConfiguredAdvancement conf) {
+        String name = player.getName();
+        for (String cmd : conf.getRewardCommands()) {
+            if (cmd == null || cmd.isBlank()) {
+                continue;
+            }
+            try {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("%player%", name));
+            } catch (RuntimeException e) {
+                plugin.getLogger().log(Level.WARNING, "Commande de récompense « " + cmd + " » de " + conf.getFullId() + " en échec pour " + name, e);
+            }
+        }
+        for (String msg : conf.getRewardMessages()) {
+            if (msg != null && !msg.isEmpty()) {
+                player.sendMessage(color(msg.replace("%player%", name)));
+            }
+        }
+    }
+
     /** Montre les onglets dont la condition est devenue vraie (après une progression donnée par commande). */
     public void refreshVisibility(Player player) {
-        for (Map.Entry<String, AdvancementTab> en : tabs.entrySet()) {
-            if (!showIf.getOrDefault(en.getKey(), "").isEmpty()) {
-                show(player, en.getKey(), en.getValue());
+        Trees current = trees;
+        for (Map.Entry<String, AdvancementTab> en : current.tabs.entrySet()) {
+            if (!current.showIf.getOrDefault(en.getKey(), "").isEmpty()) {
+                show(current, player, en.getKey(), en.getValue());
             }
         }
     }
@@ -219,12 +268,13 @@ public class AdvancementManager {
         return left.trim().equalsIgnoreCase(right.trim()) == equals;
     }
 
-    private void show(Player player, String tabId, AdvancementTab tab) {
-        if (!player.isOnline() || !tab.isActive() || !visible(player, showIf.get(tabId))) {
+    private void show(Trees current, Player player, String tabId, AdvancementTab tab) {
+        if (!player.isOnline() || !tab.isActive()) {
             return;
         }
         try {
-            if (!tab.isShownTo(player)) {
+            // un onglet déjà montré le reste : sa condition (placeholders) n'est évaluée que tant qu'il est caché
+            if (!tab.isShownTo(player) && visible(player, current.showIf.get(tabId))) {
                 tab.showTab(player);
             }
         } catch (RuntimeException e) {
@@ -276,7 +326,8 @@ public class AdvancementManager {
      * Pousse la progression enregistrée par SHProgress vers UltimateAdvancementAPI, sans toast ni récompense.
      */
     private void syncPlayer(Player player, String tabId) {
-        RootAdvancement root = roots.get(tabId);
+        Trees current = trees;
+        RootAdvancement root = current.roots.get(tabId);
         if (root == null) {
             return;
         }
@@ -294,9 +345,9 @@ public class AdvancementManager {
                 return tabs.isEmpty() ? null : tabs;
             });
         }
-        for (ConfiguredAdvancement conf : configuredAdvancements.values()) {
-            Advancement adv = registeredAdvancements.get(conf.getFullId());
-            if (adv == null || !conf.getTabId().equals(tabId)) {
+        for (ConfiguredAdvancement conf : current.byTab.getOrDefault(tabId, List.of())) {
+            Advancement adv = current.registered.get(conf.getFullId());
+            if (adv == null) {
                 continue;
             }
             int target = Math.min(data.getProgression(uuid, conf.getFullId()), conf.getAmount());
@@ -326,20 +377,31 @@ public class AdvancementManager {
     }
 
     /**
-     * Après un rechargement : les joueurs déjà connectés ne déclenchent pas PlayerLoadingCompletedEvent.
+     * Après un rechargement : les joueurs déjà connectés ne déclenchent pas PlayerLoadingCompletedEvent. Un joueur
+     * par tick : l'onglet entier repart chez chacun, à 200 joueurs tout d'un coup ce serait un tick de plusieurs
+     * dizaines de millisecondes.
      */
     public void syncOnlinePlayers() {
+        long delay = 1L;
         for (Player player : Bukkit.getOnlinePlayers()) {
-            for (String tabId : roots.keySet()) {
-                try {
-                    syncPlayer(player, tabId);
-                } catch (RuntimeException e) {
-                    plugin.getLogger().warning("Synchronisation impossible pour " + player.getName() + " : " + e.getMessage());
-                }
-                AdvancementTab tab = tabs.get(tabId);
-                if (tab != null) {
-                    show(player, tabId, tab);
-                }
+            Bukkit.getScheduler().runTaskLater(plugin, () -> syncAllTabs(player), delay++);
+        }
+    }
+
+    private void syncAllTabs(Player player) {
+        if (!player.isOnline()) {
+            return;
+        }
+        Trees current = trees;
+        for (String tabId : current.roots.keySet()) {
+            try {
+                syncPlayer(player, tabId);
+            } catch (RuntimeException e) {
+                plugin.getLogger().warning("Synchronisation impossible pour " + player.getName() + " : " + e.getMessage());
+            }
+            AdvancementTab tab = current.tabs.get(tabId);
+            if (tab != null) {
+                show(current, player, tabId, tab);
             }
         }
     }
@@ -393,27 +455,37 @@ public class AdvancementManager {
     }
 
     public Advancement getAdvancement(String fullId) {
-        return registeredAdvancements.get(fullId);
+        return trees.registered.get(fullId);
     }
 
     public ConfiguredAdvancement getConfigured(String fullId) {
-        return configuredAdvancements.get(fullId);
+        return trees.configured.get(fullId);
     }
 
-    public List<ConfiguredAdvancement> getByType(String type) {
-        return byType.getOrDefault(type, List.of());
+    /** Le progrès d'identifiant « arbre/progrès », sans tenir compte de la casse (commande /shprogress progress). */
+    public ConfiguredAdvancement findConfigured(String fullId) {
+        return trees.configuredLower.get(fullId.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Progrès du type d'objectif qui comptent pour ce nom de bloc, d'objet ou de créature (nom d'énumération en
+     * majuscules, comme {@code Material.name()}). Jamais null ; le tableau ne doit pas être modifié.
+     */
+    public ConfiguredAdvancement[] lookup(String type, String name) {
+        ObjectiveIndex index = trees.index.get(type);
+        return index == null ? NO_ADVANCEMENTS : index.get(name);
     }
 
     /** Nombre d'arbres (onglets) chargés. */
     public int getTreeCount() {
-        return roots.size();
+        return trees.roots.size();
     }
 
     public Collection<ConfiguredAdvancement> getConfiguredAdvancements() {
-        return configuredAdvancements.values();
+        return trees.configured.values();
     }
 
     public List<String> getAdvancementIds() {
-        return new ArrayList<>(registeredAdvancements.keySet());
+        return new ArrayList<>(trees.registered.keySet());
     }
 }

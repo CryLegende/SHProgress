@@ -35,6 +35,11 @@
 # Se recharge avec /shprogress reload.
 affichage:
   delai-onglets-ticks: 100
+  # Intervalle, en secondes, entre deux envois au client d'une progression en cours (la barre des progrès, touche L).
+  # Chaque envoi renvoie l'onglet entier (plus d'une centaine de Kio avec de grands compteurs) : plus l'intervalle est
+  # long, moins le serveur et la connexion du joueur travaillent. Un progrès terminé part tout de suite, avec son toast
+  # et ses récompenses. Les compteurs eux sont toujours exacts. Se recharge avec /shprogress reload.
+  rafraichissement-secondes: 10
 
 # Plusieurs serveurs Opale avec SHNetwork : un joueur garde sa progression en changeant de serveur et une
 # récompense de progrès n'est donnée qu'une fois pour tout le réseau. Les compteurs sont gardés en mémoire

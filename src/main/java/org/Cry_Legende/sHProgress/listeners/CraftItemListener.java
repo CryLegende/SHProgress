@@ -27,9 +27,13 @@ public class CraftItemListener implements Listener {
         if (!(event.getWhoClicked() instanceof Player)) {
             return;
         }
-        Player player = (Player) event.getWhoClicked();
         ItemStack result = event.getRecipe().getResult();
-        Material craftedItemType = result.getType();
+        // aucun progrès pour cet objet : on ne regarde ni la grille ni l'inventaire
+        ConfiguredAdvancement[] targets = manager.lookup("craftitem", result.getType().name());
+        if (targets.length == 0) {
+            return;
+        }
+        Player player = (Player) event.getWhoClicked();
         int craftAmount = result.getAmount();
         ClickType click = event.getClick();
         if (event.isShiftClick()) {
@@ -65,10 +69,8 @@ public class CraftItemListener implements Listener {
             return; // double-clic, clic molette (créatif)... : aucune fabrication
         }
 
-        for (ConfiguredAdvancement advConfig : manager.getByType("craftitem")) {
-            if (advConfig.matches(craftedItemType.name())) {
-                dataManager.incrementProgression(player, advConfig, craftAmount);
-            }
+        for (ConfiguredAdvancement advConfig : targets) {
+            dataManager.incrementProgression(player, advConfig, craftAmount);
         }
     }
 

@@ -4,7 +4,6 @@ import org.Cry_Legende.sHProgress.SHProgress;
 import org.Cry_Legende.sHProgress.advancement.AdvancementManager;
 import org.Cry_Legende.sHProgress.advancement.ConfiguredAdvancement;
 import org.Cry_Legende.sHProgress.data.PlayerDataManager;
-import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -27,13 +26,9 @@ public class EntityKillListener implements Listener {
             return;
         }
 
-        EntityType killedEntityType = event.getEntityType();
-
-        // matches() gère le mot-clé "any"
-        for (ConfiguredAdvancement advConfig : manager.getByType("killentity")) {
-            if (advConfig.matches(killedEntityType.name())) {
-                dataManager.incrementProgression(player, advConfig, 1);
-            }
+        // l'index gère le mot-clé "any"
+        for (ConfiguredAdvancement advConfig : manager.lookup("killentity", event.getEntityType().name())) {
+            dataManager.incrementProgression(player, advConfig, 1);
         }
     }
 }

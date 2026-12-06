@@ -4,7 +4,6 @@ import org.Cry_Legende.sHProgress.SHProgress;
 import org.Cry_Legende.sHProgress.advancement.AdvancementManager;
 import org.Cry_Legende.sHProgress.advancement.ConfiguredAdvancement;
 import org.Cry_Legende.sHProgress.data.PlayerDataManager;
-import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -22,14 +21,14 @@ public class BlockPlaceListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockPlace(BlockPlaceEvent event) {
+        // Les valeurs sont découpées et classées par bloc au chargement : une lecture de table, parfois aucun progrès
+        ConfiguredAdvancement[] targets = manager.lookup("blockplace", event.getBlock().getType().name());
+        if (targets.length == 0) {
+            return;
+        }
         Player player = event.getPlayer();
-        Material placedBlockType = event.getBlock().getType();
-
-        // Seuls les progrès "blockplace" sont parcourus, valeurs déjà découpées au chargement
-        for (ConfiguredAdvancement advConfig : manager.getByType("blockplace")) {
-            if (advConfig.matchesExact(placedBlockType.name())) {
-                dataManager.incrementProgression(player, advConfig, 1);
-            }
+        for (ConfiguredAdvancement advConfig : targets) {
+            dataManager.incrementProgression(player, advConfig, 1);
         }
     }
 }
