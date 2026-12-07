@@ -8,16 +8,24 @@ import org.Cry_Legende.sHProgress.network.NetBus;
 import org.Cry_Legende.sHProgress.tab.Viewers;
 import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
 import org.Cry_Legende.sHProgress.tree.TreeManager;
+import org.Cry_Legende.sHProgress.tree.Trees;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.IllegalPluginAccessException;
 
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -27,22 +35,35 @@ import java.util.logging.Level;
  * la partie ; ici se trouvent leur lecture à l'arrivée du joueur, l'ajout des gains en base par incrément atomique à
  * intervalle régulier, au départ du joueur et à l'arrêt, et la réservation en base de chaque récompense.
  *
- * <p>Les événements du jeu arrivent des fils des régions : {@link #gain} ne fait que compter et noter. Aucune autre
- * méthode ne touche la base sur le fil principal ni sur le fil du bus.</p>
+ * <p>Les événements du jeu arrivent des fils des régions : {@link #gain} ne fait que compter et noter. Toutes les
+ * écritures et lectures en base passent par un seul fil, arrêté et attendu à l'arrêt du plugin : une écriture
+ * commencée n'est jamais abandonnée, et deux écritures ne se chevauchent jamais.</p>
  */
 public final class ProgressService {
 
     private static final int ATTEMPTS = 3;
-    private static final long RETRY_TICKS = 100L;
+    private static final long RETRY_MS = 5_000L;
+    /** Attente maximale, à l'arrêt, de ce que le fil des écritures a encore à faire. */
+    private static final long SHUTDOWN_WAIT_MS = 10_000L;
+    /** Temps maximal de l'écriture finale des gains à l'arrêt. */
+    private static final long FINAL_WRITE_MS = 10_000L;
+
+    /** Récompense réservée en base dont le paiement attend le fil principal. */
+    private record Payout(UUID uuid, String advancement) {
+    }
 
     private final SHProgress plugin;
     private final TreeManager trees;
     private final ProgressStore store;
     private final NetBus bus;
     private final Viewers viewers;
+    private final GainWriter writer;
+    private final ScheduledThreadPoolExecutor db;
     private final Map<UUID, PlayerProgress> players = new ConcurrentHashMap<>();
     /** Écriture de départ en cours pour chaque joueur qui vient de quitter ce serveur. */
     private final Map<UUID, CompletableFuture<Void>> departures = new ConcurrentHashMap<>();
+    private final Map<Long, Payout> handedOver = new ConcurrentHashMap<>();
+    private final AtomicLong payoutIds = new AtomicLong();
 
     public ProgressService(SHProgress plugin, TreeManager trees, ProgressStore store, NetBus bus, Viewers viewers) {
         this.plugin = plugin;
@@ -50,6 +71,14 @@ public final class ProgressService {
         this.store = store;
         this.bus = bus;
         this.viewers = viewers;
+        this.writer = new GainWriter(store, plugin.getLogger(), ATTEMPTS, 500L);
+        this.db = new ScheduledThreadPoolExecutor(1, task -> {
+            Thread thread = new Thread(task, "SHProgress-base");
+            thread.setDaemon(true);
+            return thread;
+        });
+        // les nouveaux essais en attente passent avant l'arrêt : une réservation à reprendre ne reste pas dans la base
+        db.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
     }
 
     /**
@@ -59,7 +88,8 @@ public final class ProgressService {
      */
     public void start(long flushTicks) {
         bus.registerSaveTask(player -> depart(player.getUniqueId()));
-        plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, this::flushPending, flushTicks, flushTicks);
+        long period = flushTicks * 50L;
+        db.scheduleWithFixedDelay(this::flushPending, period, period, TimeUnit.MILLISECONDS);
     }
 
     /** Le joueur connecté, ou null. */
@@ -85,31 +115,23 @@ public final class ProgressService {
         return counters == null ? null : counters.snapshot();
     }
 
-    // ------------------------------------------------------------------ fils d'écriture
+    // ------------------------------------------------------------------ fil des écritures
 
-    /** Fil d'écriture : le planificateur asynchrone de Bukkit, ou le fil courant quand le plugin s'arrête. */
+    /** Passe la tâche au fil des écritures ; le plugin arrêté, elle tourne sur le fil courant. */
     private void io(Runnable task) {
-        if (plugin.isEnabled()) {
-            try {
-                plugin.getServer().getScheduler().runTaskAsynchronously(plugin, task);
-                return;
-            } catch (RuntimeException ignored) {
-                // plugin en cours de désactivation : la tâche tourne ici
-            }
+        try {
+            db.execute(task);
+        } catch (RejectedExecutionException stopped) {
+            task.run();
         }
-        task.run();
     }
 
     private void later(Runnable task) {
-        if (plugin.isEnabled()) {
-            try {
-                plugin.getServer().getScheduler().runTaskLaterAsynchronously(plugin, task, RETRY_TICKS);
-                return;
-            } catch (RuntimeException ignored) {
-                // plugin en cours de désactivation : plus de nouvelle tentative
-            }
+        try {
+            db.schedule(task, RETRY_MS, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException stopped) {
+            plugin.getLogger().severe("Base de la progression injoignable pendant l'arrêt du plugin, une opération est abandonnée.");
         }
-        plugin.getLogger().severe("Base de la progression injoignable pendant l'arrêt du plugin, une opération est abandonnée.");
     }
 
     // ------------------------------------------------------------------ arrivée et départ
@@ -126,7 +148,8 @@ public final class ProgressService {
     }
 
     private void load(UUID uuid, Duration wait, Consumer<Loaded> applied) {
-        // un départ de ce serveur encore en cours d'écriture (reconnexion rapide) passe avant la lecture
+        // le départ de ce serveur encore en cours d'écriture (reconnexion rapide) passe avant la lecture ; une écriture
+        // régulière en cours est devant elle sur le fil des écritures
         CompletableFuture<Void> previous = departures.remove(uuid);
         CompletableFuture<Boolean> barrier = bus.awaitSaved(uuid, wait);
         CompletableFuture<Boolean> ready = previous == null ? barrier
@@ -165,7 +188,7 @@ public final class ProgressService {
         Counters counters = Counters.of(loaded.progress());
         data.setCounters(counters);
         // un progrès terminé sans ligne de récompense (arrêt brutal entre l'écriture et la réservation, quantité baissée
-        // dans l'arbre) est récompensé maintenant, sans toast
+        // dans l'arbre, paiement qui n'a pas pu se faire) est récompensé maintenant, sans toast
         for (ConfiguredAdvancement conf : trees.current().configured().values()) {
             if (counters.get(conf.getFullId()) >= conf.getAmount() && !loaded.rewarded().contains(conf.getFullId())) {
                 claimReward(data.uuid(), conf, data.name());
@@ -174,48 +197,62 @@ public final class ProgressService {
         viewers.joined(player, data);
     }
 
-    /** Le joueur part : ses gains sont écrits avant qu'il arrive sur un autre serveur. */
-    public void quit(UUID uuid) {
-        depart(uuid);
-        PlayerProgress data = players.remove(uuid);
-        if (data != null) {
-            // un gain noté entre le prélèvement du départ et le retrait du joueur
-            Map<String, Gain> left = data.gains().drain();
-            if (!left.isEmpty()) {
-                io(() -> {
-                    try {
-                        write(uuid, left);
-                    } catch (SQLException e) {
-                        plugin.getLogger().log(Level.SEVERE, "Progression de " + uuid + " non écrite au départ, gains perdus : " + left, e);
-                    }
-                });
+    /**
+     * Après un rechargement des arbres : les progrès que la nouvelle quantité termine pour ce joueur, sans qu'ils l'aient
+     * été avec l'ancienne, sont récompensés (sans toast). Fil principal.
+     */
+    public void catchUpRewards(PlayerProgress data, Trees before) {
+        Counters counters = data.counters();
+        if (counters == null) {
+            return;
+        }
+        for (ConfiguredAdvancement conf : newlyCompleted(counters, before, trees.current())) {
+            claimReward(data.uuid(), conf, data.name());
+        }
+    }
+
+    /** Progrès terminés par ce compteur avec les arbres actuels et qui ne l'étaient pas avec les précédents. */
+    static List<ConfiguredAdvancement> newlyCompleted(Counters counters, Trees before, Trees now) {
+        List<ConfiguredAdvancement> found = new ArrayList<>();
+        for (ConfiguredAdvancement conf : now.configured().values()) {
+            int value = counters.get(conf.getFullId());
+            if (value < conf.getAmount()) {
+                continue;
+            }
+            ConfiguredAdvancement old = before.configured().get(conf.getFullId());
+            if (old == null || value < old.getAmount()) {
+                found.add(conf);
             }
         }
+        return found;
     }
 
     /**
-     * Écrit en base ce qui reste à écrire pour le joueur qui part. Appelé par SHNetwork pendant PlayerQuitEvent et par
-     * le plugin lui-même : le second appel rend la même écriture.
+     * Le joueur part : il quitte la mémoire, puis une seule écriture de ses gains est mise sur le fil des écritures,
+     * avant qu'il arrive sur un autre serveur. Appelé par SHNetwork pendant PlayerQuitEvent et par le plugin lui-même :
+     * le second appel rend la même écriture.
      */
     public CompletableFuture<Void> depart(UUID uuid) {
-        CompletableFuture<Void> future = departures.compute(uuid, (id, running) -> running != null ? running : startDeparture(id));
-        future.whenComplete((v, e) -> departures.remove(uuid, future));
-        return future;
-    }
-
-    private CompletableFuture<Void> startDeparture(UUID uuid) {
-        PlayerProgress data = players.get(uuid);
-        Map<String, Gain> gains = data == null ? Map.of() : data.gains().drain();
-        if (gains.isEmpty()) {
-            return CompletableFuture.completedFuture(null);
+        PlayerProgress data = players.remove(uuid);
+        if (data == null) {
+            CompletableFuture<Void> running = departures.get(uuid);
+            return running != null ? running : CompletableFuture.completedFuture(null);
         }
         CompletableFuture<Void> future = new CompletableFuture<>();
+        departures.put(uuid, future);
+        future.whenComplete((v, e) -> departures.remove(uuid, future));
         io(() -> {
+            Map<String, Gain> gains = data.gains().drain();
+            if (gains.isEmpty()) {
+                future.complete(null);
+                return;
+            }
             try {
-                write(uuid, gains);
+                writer.write(uuid, gains);
                 future.complete(null);
             } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "Progression de " + uuid + " non écrite au départ, gains perdus : " + gains, e);
+                writer.orphan(uuid, gains);
+                plugin.getLogger().log(Level.SEVERE, "Progression de " + uuid + " non écrite au départ, gains gardés pour un nouvel essai : " + e.getMessage());
                 future.completeExceptionally(e);
             }
         });
@@ -227,8 +264,8 @@ public final class ProgressService {
     /**
      * Ajoute {@code amount} au compteur du joueur pour ce progrès, sans dépasser la quantité ni descendre sous 0. Appelé
      * depuis n'importe quel fil (les événements de jeu arrivent des fils des régions) : ne fait que compter, noter le
-     * gain et prévenir l'affichage ; rien n'attend. Rien ne compte tant que le progrès parent n'est pas
-     * terminé ni tant que la progression du joueur n'est pas lue.
+     * gain et prévenir l'affichage ; rien n'attend. Rien ne compte tant que le progrès parent n'est pas terminé ni tant
+     * que la progression du joueur n'est pas lue.
      */
     public void gain(Player player, ConfiguredAdvancement conf, int amount) {
         PlayerProgress data = players.get(player.getUniqueId());
@@ -263,64 +300,67 @@ public final class ProgressService {
 
     // ------------------------------------------------------------------ écriture
 
-    /** Écrit les gains avec quelques essais rapprochés. */
-    private void write(UUID uuid, Map<String, Gain> gains) throws SQLException {
-        SQLException last = null;
-        for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
-            try {
-                store.add(uuid, gains);
-                return;
-            } catch (SQLException e) {
-                last = e;
-                if (attempt < ATTEMPTS) {
-                    try {
-                        Thread.sleep(500L);
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
+    /**
+     * Écriture régulière, sur le fil des écritures : d'abord les gains de joueurs partis restés en attente, puis ceux des
+     * joueurs connectés. Un échec remet les gains en attente pour le prochain passage.
+     */
+    private void flushPending() {
+        try {
+            writer.retryOrphans();
+            for (PlayerProgress data : players.values()) {
+                Map<String, Gain> gains = data.gains().drain();
+                if (gains.isEmpty()) {
+                    continue;
+                }
+                try {
+                    store.add(data.uuid(), gains);
+                } catch (SQLException e) {
+                    // si le joueur part entre-temps, son départ (derrière cette écriture) reprend ces gains
+                    data.gains().restore(gains);
+                    plugin.getLogger().log(Level.WARNING, "Écriture de la progression impossible, nouvel essai au prochain passage : " + e.getMessage());
+                    return;
                 }
             }
-        }
-        throw last;
-    }
-
-    /** Écriture régulière, sur un fil asynchrone. Un échec remet les gains en attente pour le prochain passage. */
-    public void flushPending() {
-        for (PlayerProgress data : players.values()) {
-            Map<String, Gain> gains = data.gains().drain();
-            if (gains.isEmpty()) {
-                continue;
-            }
-            try {
-                store.add(data.uuid(), gains);
-            } catch (SQLException e) {
-                data.gains().restore(gains);
-                plugin.getLogger().log(Level.WARNING, "Écriture de la progression de " + data.uuid() + " impossible, nouvel essai au prochain passage : " + e.getMessage());
-            }
+        } catch (RuntimeException e) {
+            plugin.getLogger().log(Level.WARNING, "Écriture régulière de la progression en échec", e);
         }
     }
 
-    /** Arrêt du plugin : écrit tout ce qui reste, en attendant la fin. */
-    public void flushAll() {
+    /**
+     * Arrêt du plugin : le fil des écritures finit ce qu'il a commencé (attente limitée), puis les gains qui restent sont
+     * écrits en un seul essai par joueur dans un budget total ; ce qui n'a pas pu l'être est écrit dans la console.
+     * Les paiements de récompense qui n'ont pas pu se faire sont annulés pour être redonnés à la prochaine arrivée.
+     */
+    public void shutdown() {
+        db.shutdown();
+        try {
+            if (!db.awaitTermination(SHUTDOWN_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                plugin.getLogger().severe("Le fil des écritures n'a pas fini en " + SHUTDOWN_WAIT_MS / 1000 + " s, arrêt forcé.");
+                db.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            db.shutdownNow();
+        }
+        Map<UUID, Map<String, Gain>> remaining = new HashMap<>();
         for (PlayerProgress data : players.values()) {
             Map<String, Gain> gains = data.gains().drain();
-            if (gains.isEmpty()) {
-                continue;
+            if (!gains.isEmpty()) {
+                remaining.put(data.uuid(), gains);
             }
+        }
+        writer.finalWrite(remaining, FINAL_WRITE_MS);
+        // paiements remis au fil principal mais jamais joués : la réservation est reprise
+        for (Payout payout : handedOver.values()) {
             try {
-                write(data.uuid(), gains);
+                store.deleteReward(payout.uuid(), payout.advancement());
             } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "Progression de " + data.uuid() + " non écrite à l'arrêt, gains perdus : " + gains, e);
+                plugin.getLogger().log(Level.SEVERE, "Récompense " + payout.advancement() + " de " + payout.uuid()
+                    + " non donnée et sa réservation non reprise : DELETE FROM " + ProgressStore.REWARDS
+                    + " WHERE uuid = '" + payout.uuid() + "' AND advancement = '" + payout.advancement() + "'", e);
             }
         }
-        for (CompletableFuture<Void> departure : departures.values().toArray(new CompletableFuture[0])) {
-            try {
-                departure.get(10, TimeUnit.SECONDS);
-            } catch (Exception ignored) {
-                // l'échec est déjà dans la console
-            }
-        }
+        handedOver.clear();
     }
 
     // ------------------------------------------------------------------ récompenses
@@ -335,8 +375,8 @@ public final class ProgressService {
 
     private void claim(UUID uuid, ConfiguredAdvancement conf, String name, int attempt) {
         try {
-            if (store.claimReward(uuid, conf.getFullId(), System.currentTimeMillis())) {
-                bus.sync(() -> pay(name, conf));
+            if (!store.claimReward(uuid, conf.getFullId(), System.currentTimeMillis())) {
+                return;
             }
         } catch (SQLException e) {
             if (attempt < ATTEMPTS) {
@@ -344,14 +384,53 @@ public final class ProgressService {
             } else {
                 plugin.getLogger().log(Level.SEVERE, "Récompense du progrès " + conf.getFullId() + " non donnée à " + name + " : base injoignable", e);
             }
+            return;
+        }
+        // la ligne existe : si le paiement ne peut pas être planifié (plugin arrêté), elle est reprise
+        long key = payoutIds.incrementAndGet();
+        handedOver.put(key, new Payout(uuid, conf.getFullId()));
+        boolean scheduled = false;
+        if (plugin.isEnabled()) {
+            try {
+                plugin.getServer().getScheduler().runTask(plugin, () -> pay(key, uuid, name, conf));
+                scheduled = true;
+            } catch (IllegalPluginAccessException stopping) {
+                // plugin en cours d'arrêt
+            }
+        }
+        if (!scheduled && handedOver.remove(key) != null) {
+            release(uuid, conf.getFullId(), 1);
+        }
+    }
+
+    /** Reprend la réservation d'une récompense non donnée : elle sera redonnée à la prochaine arrivée du joueur. */
+    private void release(UUID uuid, String advancement, int attempt) {
+        try {
+            store.deleteReward(uuid, advancement);
+        } catch (SQLException e) {
+            if (attempt < ATTEMPTS) {
+                later(() -> release(uuid, advancement, attempt + 1));
+            } else {
+                plugin.getLogger().log(Level.SEVERE, "Récompense " + advancement + " de " + uuid + " non donnée et sa réservation non reprise : DELETE FROM "
+                    + ProgressStore.REWARDS + " WHERE uuid = '" + uuid + "' AND advancement = '" + advancement + "'", e);
+            }
         }
     }
 
     /**
      * Récompense d'un progrès terminé, sur le fil principal. Une commande qui échoue ou vide n'empêche pas les
-     * suivantes ni les messages.
+     * suivantes ni les messages. Un joueur qui n'est plus sur ce serveur ne reçoit rien : la réservation est reprise et
+     * sa prochaine arrivée, ici ou ailleurs, donne la récompense.
      */
-    private void pay(String name, ConfiguredAdvancement conf) {
+    private void pay(long key, UUID uuid, String name, ConfiguredAdvancement conf) {
+        if (handedOver.remove(key) == null) {
+            return; // arrêt : la réservation a déjà été reprise
+        }
+        Player player = Bukkit.getPlayer(uuid);
+        if (player == null) {
+            io(() -> release(uuid, conf.getFullId(), 1));
+            return;
+        }
         for (String cmd : conf.getRewardCommands()) {
             if (cmd == null || cmd.isBlank()) {
                 continue;
@@ -362,9 +441,8 @@ public final class ProgressService {
                 plugin.getLogger().log(Level.WARNING, "Commande de récompense « " + cmd + " » de " + conf.getFullId() + " en échec pour " + name, e);
             }
         }
-        Player player = Bukkit.getPlayerExact(name);
         for (String msg : conf.getRewardMessages()) {
-            if (msg != null && !msg.isEmpty() && player != null) {
+            if (msg != null && !msg.isEmpty()) {
                 player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(msg.replace("%player%", name)));
             }
         }

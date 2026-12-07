@@ -73,14 +73,6 @@ public final class Viewers {
 
     // ------------------------------------------------------------------ tâches du fil principal
 
-    /** Arrêt du plugin : les récompenses des progrès terminés au dernier tick sont données, sans toast. */
-    public void drainRewards() {
-        Completion completion;
-        while ((completion = completions.poll()) != null) {
-            service.claimReward(completion.data().uuid(), completion.conf(), completion.data().name());
-        }
-    }
-
     private void tick() {
         if (completions.isEmpty()) {
             return;
@@ -204,17 +196,25 @@ public final class Viewers {
      *
      * @param removeOld vrai après un rechargement des arbres (le client a encore les anciens progrès, ils sont retirés
      *                  dans le même paquet) ; faux après un rechargement des datapacks (le serveur a vidé le client)
+     * @param before    les arbres d'avant un rechargement des arbres : un progrès que la nouvelle quantité termine est alors
+     *                  récompensé (sans toast) comme à l'arrivée du joueur ; null sinon
      */
-    public void resyncAll(boolean removeOld) {
+    public void resyncAll(boolean removeOld, Trees before) {
         long delay = 1L;
         for (Player player : Bukkit.getOnlinePlayers()) {
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> resync(player, removeOld), delay++);
+            plugin.getServer().getScheduler().runTaskLater(plugin, () -> resync(player, removeOld, before), delay++);
         }
     }
 
-    private void resync(Player player, boolean removeOld) {
+    private void resync(Player player, boolean removeOld, Trees before) {
         PlayerProgress data = player.isOnline() ? service.get(player.getUniqueId()) : null;
-        if (data != null && data.counters() != null && data.viewer().sent != null) {
+        if (data == null) {
+            return;
+        }
+        if (before != null) {
+            service.catchUpRewards(data, before);
+        }
+        if (data.counters() != null && data.viewer().sent != null) {
             sendAll(player, data, removeOld);
         }
     }
@@ -275,6 +275,11 @@ public final class Viewers {
      * condition d'un onglet déjà montré n'est plus évaluée.
      */
     public void refreshVisibility(Player player) {
+        if (!SHProgress.onServerThread()) {
+            // l'état envoyé aux clients n'est lu et écrit que par le fil principal
+            plugin.runOnServerThread(() -> refreshVisibility(player));
+            return;
+        }
         PlayerProgress data = service.get(player.getUniqueId());
         Counters counters = data == null ? null : data.counters();
         Viewer viewer = data == null ? null : data.viewer();

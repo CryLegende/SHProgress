@@ -8,6 +8,7 @@ import org.Cry_Legende.sHProgress.data.ProgressService;
 import org.Cry_Legende.sHProgress.tab.Viewers;
 import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
 import org.Cry_Legende.sHProgress.tree.TreeManager;
+import org.Cry_Legende.sHProgress.tree.Trees;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
@@ -114,8 +115,9 @@ public final class ShProgressCommand implements BasicCommand {
         FileConfiguration before = plugin.getConfig();
         plugin.applyConfig(loadedConfig);
         plugin.getMessages().apply(loadedMessages);
+        Trees previous = trees.current();
         trees.load();
-        viewers.resyncAll(true);
+        viewers.resyncAll(true, previous);
 
         send(sender, "reloaded", "%trees%", String.valueOf(trees.getTreeCount()),
             "%advancements%", String.valueOf(trees.getConfiguredAdvancements().size()));

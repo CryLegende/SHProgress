@@ -28,12 +28,12 @@ public class PlayerConnectionListener implements Listener {
     // LOWEST : les gains du joueur sont écrits avant que d'autres plugins le déchargent
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        progress.quit(event.getPlayer().getUniqueId());
+        progress.depart(event.getPlayer().getUniqueId());
     }
 
     // Le serveur vide l'onglet de chaque joueur quand les datapacks se rechargent : il est renvoyé, un joueur par tick
     @EventHandler
     public void onResourcesReloaded(ServerResourcesReloadedEvent event) {
-        viewers.resyncAll(false);
+        viewers.resyncAll(false, null);
     }
 }

@@ -121,13 +121,12 @@ public final class SHProgress extends JavaPlugin {
     @Override
     public void onDisable() {
         if (viewers != null) {
-            // récompenses des progrès terminés au dernier tick, puis onglets retirés chez les joueurs connectés
-            viewers.drainRewards();
+            // onglets retirés chez les joueurs connectés
             viewers.removeAll();
         }
         if (progress != null) {
             getLogger().info("Écriture finale de la progression des joueurs...");
-            progress.flushAll();
+            progress.shutdown();
         }
         if (store != null) {
             store.close();
