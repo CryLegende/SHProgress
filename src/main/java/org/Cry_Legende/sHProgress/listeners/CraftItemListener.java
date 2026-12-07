@@ -1,9 +1,9 @@
 package org.Cry_Legende.sHProgress.listeners;
 
 import org.Cry_Legende.sHProgress.SHProgress;
-import org.Cry_Legende.sHProgress.advancement.AdvancementManager;
-import org.Cry_Legende.sHProgress.advancement.ConfiguredAdvancement;
-import org.Cry_Legende.sHProgress.data.PlayerDataManager;
+import org.Cry_Legende.sHProgress.data.ProgressService;
+import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
+import org.Cry_Legende.sHProgress.tree.TreeManager;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -14,12 +14,12 @@ import org.bukkit.event.inventory.CraftItemEvent;
 import org.bukkit.inventory.ItemStack;
 
 public class CraftItemListener implements Listener {
-    private final AdvancementManager manager;
-    private final PlayerDataManager dataManager;
+    private final TreeManager manager;
+    private final ProgressService progress;
 
     public CraftItemListener(SHProgress plugin) {
-        this.manager = plugin.getAdvancementManager();
-        this.dataManager = plugin.getPlayerDataManager();
+        this.manager = plugin.trees();
+        this.progress = plugin.progress();
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -70,7 +70,7 @@ public class CraftItemListener implements Listener {
         }
 
         for (ConfiguredAdvancement advConfig : targets) {
-            dataManager.incrementProgression(player, advConfig, craftAmount);
+            progress.gain(player, advConfig, craftAmount);
         }
     }
 

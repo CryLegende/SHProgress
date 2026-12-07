@@ -1,16 +1,25 @@
 package org.Cry_Legende.sHProgress;
 
-import com.fren_gor.ultimateAdvancementAPI.AdvancementMain;
-import com.fren_gor.ultimateAdvancementAPI.UltimateAdvancementAPI;
-import org.Cry_Legende.sHProgress.advancement.AdvancementManager;
-import org.Cry_Legende.sHProgress.command.CommandManager;
-import org.Cry_Legende.sHProgress.data.PlayerDataManager;
-import org.Cry_Legende.sHProgress.listeners.*;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import org.Cry_Legende.sHProgress.command.ShProgressCommand;
+import org.Cry_Legende.sHProgress.data.LegacyImport;
+import org.Cry_Legende.sHProgress.data.ProgressService;
+import org.Cry_Legende.sHProgress.data.ProgressStore;
+import org.Cry_Legende.sHProgress.listeners.BlockBreakListener;
+import org.Cry_Legende.sHProgress.listeners.BlockPlaceListener;
+import org.Cry_Legende.sHProgress.listeners.CraftItemListener;
+import org.Cry_Legende.sHProgress.listeners.EntityKillListener;
+import org.Cry_Legende.sHProgress.listeners.PlayerConnectionListener;
+import org.Cry_Legende.sHProgress.listeners.PlayerConsumeListener;
+import org.Cry_Legende.sHProgress.network.LocalBus;
 import org.Cry_Legende.sHProgress.network.NetBus;
-import org.Cry_Legende.sHProgress.network.NetworkProgress;
-import org.Cry_Legende.sHProgress.network.ProgressDatabase;
 import org.Cry_Legende.sHProgress.network.ShNetworkBus;
+import org.Cry_Legende.sHProgress.tab.Viewers;
+import org.Cry_Legende.sHProgress.tree.ServerIcons;
+import org.Cry_Legende.sHProgress.tree.Trees;
+import org.Cry_Legende.sHProgress.tree.TreeManager;
 import org.bukkit.Bukkit;
+import org.bukkit.advancement.Advancement;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.permissions.Permission;
@@ -20,26 +29,26 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
 import java.sql.SQLException;
-import java.util.logging.Level;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 
 public final class SHProgress extends JavaPlugin {
 
     /**
      * Fil principal du serveur, relevé à l'activation. Avec les ticks de mondes et de régions en parallèle (DivineMC),
      * les fils des régions sont aussi des fils de tick : Bukkit.isPrimaryThread() y répond vrai, il ne sert donc pas
-     * à les distinguer. UltimateAdvancementAPI n'est sûre que sur le fil principal.
+     * à les distinguer.
      */
     private static volatile Thread serverThread;
     private static SHProgress instance;
-    private AdvancementMain advancementMain;
-    private UltimateAdvancementAPI api;
-    private AdvancementManager advancementManager;
-    private PlayerDataManager playerDataManager;
+    private TreeManager trees;
+    private Viewers viewers;
+    private ProgressService progress;
+    private ProgressStore store;
     private Messages messages;
     // config.yml lu par ConfigFiles (options nouvelles du jar ajoutées au fichier du serveur)
     private volatile FileConfiguration config;
-    // Non nul seulement avec SHNetwork : progression en base partagée entre les serveurs
-    private NetworkProgress network;
 
     /** Vrai uniquement sur le fil principal du serveur (jamais sur le fil d'un monde ou d'une région). */
     public static boolean onServerThread() {
@@ -63,7 +72,7 @@ public final class SHProgress extends JavaPlugin {
     public void onEnable() {
         instance = this;
         serverThread = Thread.currentThread();
-        // Un chargement à chaud n'enregistre pas les permissions de plugin.yml : on déclare celles qui manquent
+        // Un chargement à chaud n'enregistre pas les permissions du plugin : on déclare celles qui manquent
         PluginManager pluginManager = getServer().getPluginManager();
         for (Permission permission : getPluginMeta().getPermissions()) {
             if (pluginManager.getPermission(permission.getName()) == null) {
@@ -78,117 +87,102 @@ public final class SHProgress extends JavaPlugin {
             config = ConfigFiles.bundled(this, "config.yml");
         }
         this.messages = new Messages(this);
+        setupDefaultConfig();
 
-        // Étape 1 : Vérifier la présence de l'API
-        if (getServer().getPluginManager().getPlugin("UltimateAdvancementAPI") == null) {
-            getLogger().severe("UltimateAdvancementAPI non trouvé ! Le plugin va se désactiver.");
-            getServer().getPluginManager().disablePlugin(this);
+        this.trees = new TreeManager(this, new ServerIcons());
+        Trees loaded = trees.load();
+
+        openStore();
+        if (!importLegacyFiles()) {
             return;
         }
 
-        // Étape 2 : Charger l'API de manière sécurisée
-        if (!AdvancementMain.isEnabled()) {
-            this.advancementMain = new AdvancementMain(this);
-            advancementMain.load();
-            advancementMain.enableInMemory();
-        }
+        NetBus bus = openBus();
+        this.viewers = new Viewers(this, trees);
+        this.progress = new ProgressService(this, trees, store, bus, viewers);
+        viewers.bind(progress);
 
-        this.api = UltimateAdvancementAPI.getInstance(this);
-
-
-        // Étape 3 : Initialiser le gestionnaire de données de sauvegarde
-        this.playerDataManager = new PlayerDataManager(this);
-
-        // Étape 4 : Créer la configuration par défaut
-        setupDefaultConfig();
-
-        // Étape 5 : Initialiser le gestionnaire de progrès qui lit les fichiers de config
-        this.advancementManager = new AdvancementManager(this, api);
-        this.advancementManager.loadAdvancementTrees();
-
-        // Étape 5 bis : Passer en mode réseau si SHNetwork est là
-        enableNetwork();
-
-        // Étape 6 : Enregistrer les commandes
-        CommandManager commandManager = new CommandManager(this);
-        getCommand("shprogress").setExecutor(commandManager);
-        getCommand("shprogress").setTabCompleter(commandManager);
-
-        // Étape 7 : Enregistrer tous les listeners
+        ShProgressCommand command = new ShProgressCommand(this);
+        getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
+            event -> event.registrar().register("shprogress", "Arbres de progrès", List.of("shp"), command));
         registerListeners();
 
-        // Étape 8 : Cacher les progrès vanilla
-        try {
-            api.disableVanillaAdvancements();
-        } catch (Exception e) {
-            getLogger().warning("Impossible de cacher les progrès vanilla : " + e.getMessage());
+        long flushTicks = Math.max(1, getConfig().getInt("base-de-donnees.sauvegarde-secondes", 60)) * 20L;
+        progress.start(flushTicks);
+        viewers.start();
+        // joueurs déjà connectés (chargement à chaud) : ils ne déclenchent pas PlayerJoinEvent
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            progress.join(player);
         }
-
-        // Rechargement du plugin avec des joueurs connectés : ils ne déclenchent plus PlayerLoadingCompletedEvent, leurs onglets
-        // repartent d'ici
-        if (!getServer().getOnlinePlayers().isEmpty()) {
-            advancementManager.syncOnlinePlayers();
-        }
+        warnVisibleGameAdvancements();
+        getLogger().info(loaded.nodes().size() + " progrès dans " + loaded.tabs().size() + " arbres, progression des joueurs en base.");
     }
 
     @Override
     public void onDisable() {
-        // Sauvegarde de tous les joueurs en ligne avant l'arrêt
-        if (playerDataManager != null) {
-            getLogger().info("Sauvegarde finale des données de progression...");
-            playerDataManager.saveAll();
+        if (viewers != null) {
+            // récompenses des progrès terminés au dernier tick, puis onglets retirés chez les joueurs connectés
+            viewers.drainRewards();
+            viewers.removeAll();
         }
-        if (network != null) {
-            network.close();
+        if (progress != null) {
+            getLogger().info("Écriture finale de la progression des joueurs...");
+            progress.flushAll();
         }
-
-        if (this.advancementMain != null) {
-            this.advancementMain.disable();
+        if (store != null) {
+            store.close();
         }
     }
 
-    /**
-     * Passe en mode réseau si SHNetwork est installé et 'reseau.actif' est vrai. Les classes qui touchent à SHNetwork
-     * ne sont résolues qu'ici : sans lui, rien n'est chargé et le plugin garde son fonctionnement d'origine.
-     */
-    private void enableNetwork() {
-        if (!getConfig().getBoolean("reseau.actif", true)) {
-            return;
-        }
-        if (!Bukkit.getPluginManager().isPluginEnabled("SHNetwork")) {
-            return;
-        }
-        ProgressDatabase db = null;
+    /** Ouvre la base. Sans elle le plugin démarre quand même, sauf s'il doit reprendre des fichiers de joueurs. */
+    private void openStore() {
+        store = new ProgressStore(
+            getConfig().getString("base-de-donnees.url"),
+            getConfig().getString("base-de-donnees.utilisateur"),
+            getConfig().getString("base-de-donnees.mot-de-passe"),
+            Math.max(250, getConfig().getInt("base-de-donnees.delai-ms", 3000)));
         try {
-            NetBus bus = ShNetworkBus.open();
-            db = new ProgressDatabase(
-                getConfig().getString("reseau.base-de-donnees.url"),
-                getConfig().getString("reseau.base-de-donnees.utilisateur"),
-                getConfig().getString("reseau.base-de-donnees.mot-de-passe"),
-                Math.max(250, getConfig().getInt("reseau.base-de-donnees.delai-ms", 3000)));
-            try {
-                db.createTables();
-            } catch (SQLException e) {
-                getLogger().log(Level.WARNING, "Tables de la progression non vérifiées (base injoignable ou droits manquants) : " + e.getMessage());
-            }
-            NetworkProgress progress = new NetworkProgress(this, bus, db);
-            network = progress;
-            playerDataManager.enableNetwork(progress);
-            long flushTicks = Math.max(1, getConfig().getInt("reseau.sauvegarde-secondes", 60)) * 20L;
-            progress.start(flushTicks);
-            // joueurs déjà connectés (rechargement du plugin) : leur progression est lue en base
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                playerDataManager.onJoin(player.getUniqueId());
-            }
-            getLogger().info("SHNetwork détecté : progression des joueurs en base, partagée entre les serveurs.");
-        } catch (RuntimeException | LinkageError e) {
-            network = null;
-            playerDataManager.enableNetwork(null);
-            if (db != null) {
-                db.close();
-            }
-            getLogger().log(Level.SEVERE, "SHNetwork présent mais inutilisable, progression dans les fichiers de ce serveur : " + e);
+            store.createTables();
+        } catch (SQLException e) {
+            getLogger().warning("Tables de la progression non vérifiées (base injoignable ou droits manquants) : " + e.getMessage());
         }
+    }
+
+    /** Reprend les fichiers playerdata/ dans la base. Faux, plugin désactivé, si la reprise échoue : les fichiers restent. */
+    private boolean importLegacyFiles() {
+        try {
+            LegacyImport.Result result = LegacyImport.run(getDataFolder().toPath(), store,
+                (id, value) -> {
+                    var conf = trees.getConfigured(id);
+                    return conf != null && value >= conf.getAmount();
+                }, System.currentTimeMillis());
+            if (result != null) {
+                getLogger().info("Reprise des fichiers de joueurs : " + result.players() + " joueurs, " + result.rows()
+                    + " lignes de progression, " + result.rewards() + " récompenses marquées comme données, "
+                    + result.files() + " fichiers supprimés.");
+            }
+            return true;
+        } catch (LegacyImport.Failure e) {
+            getLogger().severe("Reprise des fichiers de joueurs impossible, plugin désactivé, fichiers intacts : " + e.getMessage());
+            store.close();
+            store = null;
+            getServer().getPluginManager().disablePlugin(this);
+            return false;
+        }
+    }
+
+    /** SHNetwork, quand il est là et que reseau.actif est vrai : attend l'écriture du serveur que le joueur quitte. */
+    private NetBus openBus() {
+        if (getConfig().getBoolean("reseau.actif", true) && Bukkit.getPluginManager().isPluginEnabled("SHNetwork")) {
+            try {
+                NetBus bus = ShNetworkBus.open();
+                getLogger().info("SHNetwork détecté : un joueur attend l'écriture du serveur qu'il quitte.");
+                return bus;
+            } catch (RuntimeException | LinkageError e) {
+                getLogger().severe("SHNetwork présent mais inutilisable, aucune attente au départ des joueurs : " + e);
+            }
+        }
+        return new LocalBus(this);
     }
 
     /** Premier démarrage : installe l'arbre par défaut (identifiants "tree/...", utilisés par SHCrates). */
@@ -205,12 +199,30 @@ public final class SHProgress extends JavaPlugin {
 
     private void registerListeners() {
         PluginManager pm = getServer().getPluginManager();
-        pm.registerEvents(new PlayerConnectionListener(this, playerDataManager), this);
+        pm.registerEvents(new PlayerConnectionListener(progress, viewers), this);
         pm.registerEvents(new BlockBreakListener(this), this);
         pm.registerEvents(new BlockPlaceListener(this), this);
         pm.registerEvents(new CraftItemListener(this), this);
         pm.registerEvents(new EntityKillListener(this), this);
         pm.registerEvents(new PlayerConsumeListener(this), this);
+    }
+
+    /** Un progrès du jeu encore affiché : le datapack qui les cache n'est pas chargé. */
+    private void warnVisibleGameAdvancements() {
+        if (!getConfig().getBoolean("cacher-progres-vanilla", true)) {
+            return;
+        }
+        List<String> visible = new ArrayList<>();
+        for (Iterator<Advancement> it = Bukkit.advancementIterator(); it.hasNext(); ) {
+            Advancement advancement = it.next();
+            if (advancement.getKey().getNamespace().equals("minecraft") && advancement.getDisplay() != null) {
+                visible.add(advancement.getKey().toString());
+            }
+        }
+        if (!visible.isEmpty()) {
+            getLogger().warning(visible.size() + " progrès du jeu restent visibles alors que cacher-progres-vanilla est vrai (datapack "
+                + VanillaPack.NAME + " non chargé ?). Les 5 premiers : " + String.join(", ", visible.subList(0, Math.min(5, visible.size()))));
+        }
     }
 
     /** config.yml tel que lu au démarrage ou au dernier /shprogress reload réussi. */
@@ -229,12 +241,16 @@ public final class SHProgress extends JavaPlugin {
         return instance;
     }
 
-    public AdvancementManager getAdvancementManager() {
-        return advancementManager;
+    public TreeManager trees() {
+        return trees;
     }
 
-    public PlayerDataManager getPlayerDataManager() {
-        return playerDataManager;
+    public ProgressService progress() {
+        return progress;
+    }
+
+    public Viewers viewers() {
+        return viewers;
     }
 
     public Messages getMessages() {

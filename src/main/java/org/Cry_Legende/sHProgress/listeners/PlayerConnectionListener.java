@@ -1,43 +1,39 @@
 package org.Cry_Legende.sHProgress.listeners;
 
-import org.Cry_Legende.sHProgress.data.PlayerDataManager;
+import io.papermc.paper.event.server.ServerResourcesReloadedEvent;
+import org.Cry_Legende.sHProgress.data.ProgressService;
+import org.Cry_Legende.sHProgress.tab.Viewers;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.event.server.PluginDisableEvent;
-import org.bukkit.plugin.Plugin;
 
 public class PlayerConnectionListener implements Listener {
 
-    private final Plugin plugin;
-    private final PlayerDataManager dataManager;
+    private final ProgressService progress;
+    private final Viewers viewers;
 
-    public PlayerConnectionListener(Plugin plugin, PlayerDataManager dataManager) {
-        this.plugin = plugin;
-        this.dataManager = dataManager;
+    public PlayerConnectionListener(ProgressService progress, Viewers viewers) {
+        this.progress = progress;
+        this.viewers = viewers;
     }
 
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
-        // Charge les données du joueur depuis son fichier .yml (ou depuis la base du réseau avec SHNetwork)
-        dataManager.onJoin(event.getPlayer().getUniqueId());
+        // la progression du joueur est lue en base, hors du fil principal
+        progress.join(event.getPlayer());
     }
 
-    // LOWEST : avant UltimateAdvancementAPI, qui décharge le joueur à son départ ; les récompenses en attente lui sont encore données
+    // LOWEST : les gains du joueur sont écrits avant que d'autres plugins le déchargent
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        // Sauvegarde et retire les données du joueur du cache
-        dataManager.unloadPlayerData(event.getPlayer().getUniqueId());
+        progress.quit(event.getPlayer().getUniqueId());
     }
 
-    // Arrêt ou rechargement du plugin : PluginDisableEvent part avant onDisable. En LOWEST, avant UltimateAdvancementAPI
-    // (HIGHEST) qui retire alors les onglets du plugin : les progrès terminés au dernier tick donnent encore leur récompense.
-    @EventHandler(priority = EventPriority.LOWEST)
-    public void onPluginDisable(PluginDisableEvent event) {
-        if (event.getPlugin() == plugin) {
-            dataManager.runAllDeferred();
-        }
+    // Le serveur vide l'onglet de chaque joueur quand les datapacks se rechargent : il est renvoyé, un joueur par tick
+    @EventHandler
+    public void onResourcesReloaded(ServerResourcesReloadedEvent event) {
+        viewers.resyncAll(false);
     }
 }

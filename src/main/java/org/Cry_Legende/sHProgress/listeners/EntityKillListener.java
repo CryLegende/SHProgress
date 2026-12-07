@@ -1,9 +1,9 @@
 package org.Cry_Legende.sHProgress.listeners;
 
 import org.Cry_Legende.sHProgress.SHProgress;
-import org.Cry_Legende.sHProgress.advancement.AdvancementManager;
-import org.Cry_Legende.sHProgress.advancement.ConfiguredAdvancement;
-import org.Cry_Legende.sHProgress.data.PlayerDataManager;
+import org.Cry_Legende.sHProgress.data.ProgressService;
+import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
+import org.Cry_Legende.sHProgress.tree.TreeManager;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -11,12 +11,12 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDeathEvent;
 
 public class EntityKillListener implements Listener {
-    private final AdvancementManager manager;
-    private final PlayerDataManager dataManager;
+    private final TreeManager manager;
+    private final ProgressService progress;
 
     public EntityKillListener(SHProgress plugin) {
-        this.manager = plugin.getAdvancementManager();
-        this.dataManager = plugin.getPlayerDataManager();
+        this.manager = plugin.trees();
+        this.progress = plugin.progress();
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -28,7 +28,7 @@ public class EntityKillListener implements Listener {
 
         // l'index gère le mot-clé "any"
         for (ConfiguredAdvancement advConfig : manager.lookup("killentity", event.getEntityType().name())) {
-            dataManager.incrementProgression(player, advConfig, 1);
+            progress.gain(player, advConfig, 1);
         }
     }
 }
