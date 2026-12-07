@@ -1,4 +1,4 @@
-package org.Cry_Legende.sHProgress.advancement;
+package org.Cry_Legende.sHProgress.tree;
 
 import org.bukkit.configuration.ConfigurationSection;
 
@@ -28,7 +28,6 @@ public class ConfiguredAdvancement {
     private final String description;
     private final String frameType;
     private final boolean toast;
-    private final boolean announceToChat;
     // null = position calculée automatiquement par AdvancementManager
     private final Float x, y;
 
@@ -73,7 +72,6 @@ public class ConfiguredAdvancement {
         this.description = display.getString("description", "");
         this.frameType = display.getString("minecraft-gui-frame", "TASK").toUpperCase(Locale.ROOT);
         this.toast = display.getBoolean("minecraft-toast", true);
-        this.announceToChat = display.getBoolean("minecraft-chat-announce", false);
 
         // Coordonnées explicites si présentes, sinon placement automatique (gui_location: auto)
         if (display.isSet("x") && display.isSet("y")) {
@@ -160,10 +158,6 @@ public class ConfiguredAdvancement {
 
     public boolean isToast() {
         return toast;
-    }
-
-    public boolean isAnnounceToChat() {
-        return announceToChat;
     }
 
     public Float getX() {

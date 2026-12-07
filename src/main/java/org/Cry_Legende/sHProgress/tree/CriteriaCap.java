@@ -1,7 +1,7 @@
-package org.Cry_Legende.sHProgress.advancement;
+package org.Cry_Legende.sHProgress.tree;
 
 /**
- * Barre d'un progrès chez le client. UltimateAdvancementAPI envoie un critère par unité de la quantité : un progrès de
+ * Barre d'un progrès chez le client. Le client reçoit un critère par unité de la quantité : un progrès de
  * 5 000 pèse 5 000 critères dans chaque envoi de l'onglet. Le client n'en reçoit donc qu'au plus {@code cap} par
  * progrès, et le compteur réel est ramené proportionnellement sur cette barre. Le compteur réel, la quantité et les
  * récompenses ne changent pas : le progrès se termine à la quantité réelle, et seulement à elle.

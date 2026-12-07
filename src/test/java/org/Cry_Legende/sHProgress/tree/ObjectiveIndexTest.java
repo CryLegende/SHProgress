@@ -1,4 +1,4 @@
-package org.Cry_Legende.sHProgress.advancement;
+package org.Cry_Legende.sHProgress.tree;
 
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;

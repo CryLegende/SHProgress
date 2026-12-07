@@ -1,4 +1,4 @@
-package org.Cry_Legende.sHProgress.advancement;
+package org.Cry_Legende.sHProgress.tree;
 
 import java.util.ArrayList;
 import java.util.HashMap;
