@@ -17,10 +17,8 @@
 #   %gained%       Quantité ajoutée.
 #   %progress%     Progression du joueur après l'ajout.
 #   %amount%       Quantité nécessaire pour terminer le progrès.
-#   %players%      Joueurs ayant au moins un progrès copié (import-done).
-#   %rows%         Progressions copiées (import-done).
-#   %rewards%      Récompenses marquées comme déjà données (import-done).
-#   %error%        Cause de l'échec (import-failed).
+#   %keys%         Options modifiées qui demandent un redémarrage (reload-restart).
+#   %error%        Cause de l'erreur de lecture (reload-error).
 #
 # ======================================================================== #
 
@@ -30,7 +28,8 @@ prefix: "&7&l« &dProgrès &8&l» &7"
 usage: "Utilisation : &e/shprogress <%subcommands%>"
 unknown-subcommand: "Sous-commande &cinconnue&7. Utilisation : &e/shprogress <%subcommands%>"
 no-permission: "Vous n'avez pas la &cpermission&7."
-reloaded: "Configuration &arechargée&7 (&e%trees% &7arbres, &e%advancements% &7progrès), progression des joueurs connectés resynchronisée."
+reloaded: "Configuration &arechargée&7 (&e%trees% &7arbres, &e%advancements% &7progrès), onglets des joueurs connectés renvoyés."
+reload-restart: "Ces options ne se relisent qu'au &edémarrage&7 : &f%keys%&7."
 reload-error: "Rechargement &cannulé&7, la configuration, les textes et les arbres actuels restent actifs. &f%file% &7: &c%error%"
 
 progress-usage: "Utilisation : &e/shprogress progress <joueur> <arbre/id_progrès> <quantité>"
@@ -41,17 +40,11 @@ progress-gained: "&a+%gained% &7pour &e%player% &7sur &e%advancement% &7(%progre
 progress-already-done: "&eDéjà terminé &7pour &e%player% &7sur &e%advancement% &7(%progress%/%amount%)."
 progress-locked: "&6Verrouillé &7(progrès parent non terminé) pour &e%player% &7sur &e%advancement% &7(%progress%/%amount%)."
 
-# Copie des fichiers playerdata/ dans la base du réseau (/shprogress import)
-import-inactive: "L'importation demande &cSHNetwork&7 et &creseau.actif: true&7 dans config.yml."
-import-started: "Importation des fichiers de progression dans la base du réseau..."
-import-done: "Importation &aterminée&7 : &e%rows% &7progressions de &e%players% &7joueurs copiées, &e%rewards% &7récompenses marquées comme données."
-import-failed: "Importation &cinterrompue&7 : %error%"
-
 # Progression d'un joueur (/shprogress info)
 info-usage: "Utilisation : &e/shprogress info <joueur>"
 info-header: "Progrès de &e%player% &7: &a%done%&7/&a%total% &7terminés."
 info-tree: "&8- &f%tree% &7: &a%done%&7/&a%total%"
 info-current: "&8  en cours : &e%advancement% &7(%progress%/%amount%)"
 info-loading: "La progression de &e%player% &7est en cours de &echargement&7, réessayez dans un instant."
-info-no-data: "&e%player% &7n'a &caucune progression &7enregistrée sur ce serveur."
-info-network-offline: "Avec SHNetwork, seuls les joueurs &econnectés &7peuvent être consultés : &c%player% &7ne l'est pas."
+info-no-data: "&e%player% &7n'a &caucune progression &7enregistrée."
+info-error: "Lecture de la progression de &e%player% &cimpossible&7 (base injoignable), voir la console."

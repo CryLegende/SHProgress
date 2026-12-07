@@ -122,9 +122,6 @@ advancements:
       # minecraft-toast: (true/false) Affiche ou non la notification en haut à droite.
       minecraft-toast: true
 
-      # minecraft-chat-announce: (true/false) Annonce ou non l'accomplissement dans le chat global.
-      minecraft-chat-announce: false
-
   # --- Deuxième progrès, qui dépend du premier ---
   etabli_de_travail:
     type: CraftItem
@@ -142,7 +139,6 @@ advancements:
       y: 0
       minecraft-gui-frame: TASK
       minecraft-toast: true
-      minecraft-chat-announce: false
 
   # --- Progrès de type 'impossible' ---
   vote_pour_le_serveur:
@@ -168,4 +164,3 @@ advancements:
       y: 1 # Un peu plus bas pour faire joli.
       minecraft-gui-frame: GOAL
       minecraft-toast: true
-      minecraft-chat-announce: true

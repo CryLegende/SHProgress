@@ -1,4 +1,4 @@
--- Tables de SHProgress avec SHNetwork. Le plugin les crée seul au démarrage si l'utilisateur a le droit CREATE ;
+-- Tables de SHProgress. Le plugin les crée seul au démarrage si l'utilisateur a le droit CREATE ;
 -- ce fichier sert à les créer à la main et à ne donner à l'utilisateur que les droits de lecture et d'écriture.
 --
 -- Utilisation (base bo_net pour les essais multi-Opale) :
