@@ -21,7 +21,7 @@ import java.util.function.BiPredicate;
  *
  * <p>Toutes les méthodes bloquent : à appeler hors du fil principal et hors du fil du bus.</p>
  */
-public final class ProgressStore {
+public class ProgressStore {
 
     public static final String PROGRESS = "shprogress_progress";
     public static final String REWARDS = "shprogress_rewards";
@@ -186,15 +186,25 @@ public final class ProgressStore {
         }
     }
 
+    /** Reprend une réservation de récompense dont le paiement n'a pas pu être fait : elle sera redonnée à la prochaine arrivée. */
+    public void deleteReward(UUID uuid, String advancement) throws SQLException {
+        try (Connection c = pool.getConnection();
+             PreparedStatement ps = c.prepareStatement("DELETE FROM " + REWARDS + " WHERE uuid = ? AND advancement = ?")) {
+            ps.setString(1, uuid.toString());
+            ps.setString(2, advancement);
+            ps.executeUpdate();
+        }
+    }
+
     /**
      * Reprend la progression des fichiers playerdata/ (joueur -> progrès -> valeur) en une seule transaction : chaque
      * compteur positif est ajouté s'il manque, chaque progrès terminé est marqué comme déjà récompensé, puis tout est
-     * relu dans la même transaction et comparé ligne par ligne au contenu des fichiers. Une valeur différente déjà en
-     * base ou une ligne manquante annule tout. Relancée après une suppression qui n'a pas abouti, la reprise passe :
-     * les lignes déjà là sont égales.
+     * relu dans la même transaction et comparé ligne par ligne au contenu des fichiers. Une ligne manquante ou une
+     * valeur inférieure à celle du fichier annule tout. Relancée après une suppression qui n'a pas abouti, la reprise
+     * passe : les lignes déjà là sont égales, ou supérieures si le joueur a joué depuis.
      *
      * @param completed vrai si la valeur termine le progrès (identifiant, valeur)
-     * @throws ImportMismatch si la base ne contient pas exactement ce que les fichiers contiennent
+     * @throws ImportMismatch si la base ne contient pas au moins ce que les fichiers contiennent
      */
     public ImportResult importProgress(Map<UUID, Map<String, Integer>> data, BiPredicate<String, Integer> completed, long now) throws SQLException {
         int players = 0;
@@ -256,8 +266,8 @@ public final class ProgressStore {
                         if (found == null) {
                             throw new ImportMismatch("ligne manquante en base : " + uuid + " " + entry.getKey());
                         }
-                        if (!found.equals(entry.getValue())) {
-                            throw new ImportMismatch("valeur différente en base pour " + uuid + " " + entry.getKey()
+                        if (found < entry.getValue()) {
+                            throw new ImportMismatch("valeur inférieure en base pour " + uuid + " " + entry.getKey()
                                 + " : fichier " + entry.getValue() + ", base " + found);
                         }
                         rows++;

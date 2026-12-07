@@ -166,6 +166,38 @@ class ProgressStoreTest {
     }
 
     @Test
+    void importAcceptsAHigherValueAlreadyInTheBase() throws Exception {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        // le joueur a joué depuis une première reprise dont la suppression n'avait pas abouti
+        store.add(second, Map.of("tree/a", new Gain(10, 10)));
+        store.add(first, Map.of("tree/a", new Gain(8, 10), "tree/b", new Gain(10, 10)));
+        ImportResult result = store.importProgress(files(first, second), (id, value) -> value >= 10, 1L);
+        assertEquals(3, result.rows());
+        assertEquals(Map.of("tree/a", 8, "tree/b", 10), store.load(first), "la valeur de la base n'est pas touchée");
+    }
+
+    @Test
+    void importWithAMissingRowOrALowerValueIsRefused() throws Exception {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        store.add(first, Map.of("tree/a", new Gain(4, 10)));
+        assertThrows(ImportMismatch.class, () -> store.importProgress(files(first, second), (id, value) -> value >= 10, 1L));
+        assertEquals(Map.of("tree/a", 4), store.load(first));
+        assertTrue(store.load(second).isEmpty());
+    }
+
+    @Test
+    void aDeletedRewardCanBeClaimedAgain() throws Exception {
+        UUID player = UUID.randomUUID();
+        assertTrue(store.claimReward(player, "tree/a", 1L));
+        assertFalse(store.claimReward(player, "tree/a", 2L));
+        store.deleteReward(player, "tree/a");
+        assertTrue(store.claimReward(player, "tree/a", 3L));
+        store.deleteReward(player, "tree/inconnu");
+    }
+
+    @Test
     void importWithADifferentValueAlreadyInTheBaseWritesNothing() throws Exception {
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();

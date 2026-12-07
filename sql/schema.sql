@@ -22,4 +22,4 @@ CREATE TABLE IF NOT EXISTS bo_net.shprogress_rewards (
 
 CREATE USER IF NOT EXISTS 'shprogress'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME';
 GRANT SELECT, INSERT, UPDATE ON bo_net.shprogress_progress TO 'shprogress'@'127.0.0.1';
-GRANT SELECT, INSERT ON bo_net.shprogress_rewards TO 'shprogress'@'127.0.0.1';
+GRANT SELECT, INSERT, DELETE ON bo_net.shprogress_rewards TO 'shprogress'@'127.0.0.1';
