@@ -1,23 +1,27 @@
 name: SHProgress
 version: '${project.version}'
 main: org.Cry_Legende.sHProgress.SHProgress
+bootstrapper: org.Cry_Legende.sHProgress.SHProgressBootstrap
+loader: org.Cry_Legende.sHProgress.SHProgressLoader
 api-version: '1.21'
 author: Cry_Legende
 description: Un plugin pour créer des arbres de progrès personnalisés.
-depend: [UltimateAdvancementAPI]
-# SHNetwork est facultatif : sans lui, la progression reste dans les fichiers de ce serveur.
-softdepend: [SHNetwork, PlaceholderAPI]
-# Chargées par Paper dans le classloader du plugin : le serveur n'embarque que les pilotes MySQL et SQLite.
-# Seul le mode réseau (progression en MariaDB) s'en sert.
-libraries:
-  - com.zaxxer:HikariCP:5.1.0
-  - org.mariadb.jdbc:mariadb-java-client:3.4.1
-
-commands:
-  shprogress:
-    description: Commande principale pour gérer le plugin SHProgress.
-    usage: /shprogress <progress|reload|import|info>
-    aliases: [shp]
+dependencies:
+  server:
+    packetevents:
+      load: BEFORE
+      required: true
+      join-classpath: true
+    # Facultatifs : sans SHNetwork un joueur n'attend pas l'écriture du serveur qu'il quitte, sans PlaceholderAPI
+    # options.afficher-si ne remplace aucun placeholder
+    PlaceholderAPI:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    SHNetwork:
+      load: BEFORE
+      required: false
+      join-classpath: true
 
 permissions:
   shprogress.admin:
@@ -26,16 +30,12 @@ permissions:
     children:
       shprogress.admin.progress: true
       shprogress.admin.reload: true
-      shprogress.admin.import: true
       shprogress.admin.info: true
   shprogress.admin.progress:
     description: Permet de faire progresser un joueur dans un objectif.
     default: op
   shprogress.admin.reload:
     description: Permet de recharger config.yml, messages.yml et les arbres.
-    default: op
-  shprogress.admin.import:
-    description: Permet de copier la progression des fichiers de ce serveur dans la base du réseau.
     default: op
   shprogress.admin.info:
     description: Permet de consulter la progression d'un joueur.
