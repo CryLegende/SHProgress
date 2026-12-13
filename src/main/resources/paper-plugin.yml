@@ -12,13 +12,8 @@ dependencies:
       load: BEFORE
       required: true
       join-classpath: true
-    # Facultatifs : sans SHNetwork un joueur n'attend pas l'écriture du serveur qu'il quitte, sans PlaceholderAPI
-    # options.afficher-si ne remplace aucun placeholder
+    # Facultatif : sans PlaceholderAPI options.afficher-si ne remplace aucun placeholder
     PlaceholderAPI:
-      load: BEFORE
-      required: false
-      join-classpath: true
-    SHNetwork:
       load: BEFORE
       required: false
       join-classpath: true

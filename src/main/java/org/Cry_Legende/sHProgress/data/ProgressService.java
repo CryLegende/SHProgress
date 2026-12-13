@@ -4,7 +4,6 @@ import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.Cry_Legende.sHProgress.SHProgress;
 import org.Cry_Legende.sHProgress.data.ProgressStore.Gain;
 import org.Cry_Legende.sHProgress.data.ProgressStore.Loaded;
-import org.Cry_Legende.sHProgress.network.NetBus;
 import org.Cry_Legende.sHProgress.tab.Viewers;
 import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
 import org.Cry_Legende.sHProgress.tree.TreeManager;
@@ -14,7 +13,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.IllegalPluginAccessException;
 
 import java.sql.SQLException;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -55,7 +53,6 @@ public final class ProgressService {
     private final SHProgress plugin;
     private final TreeManager trees;
     private final ProgressStore store;
-    private final NetBus bus;
     private final Viewers viewers;
     private final GainWriter writer;
     private final ScheduledThreadPoolExecutor db;
@@ -65,11 +62,10 @@ public final class ProgressService {
     private final Map<Long, Payout> handedOver = new ConcurrentHashMap<>();
     private final AtomicLong payoutIds = new AtomicLong();
 
-    public ProgressService(SHProgress plugin, TreeManager trees, ProgressStore store, NetBus bus, Viewers viewers) {
+    public ProgressService(SHProgress plugin, TreeManager trees, ProgressStore store, Viewers viewers) {
         this.plugin = plugin;
         this.trees = trees;
         this.store = store;
-        this.bus = bus;
         this.viewers = viewers;
         this.writer = new GainWriter(store, plugin.getLogger(), ATTEMPTS, 500L);
         this.db = new ScheduledThreadPoolExecutor(1, task -> {
@@ -82,12 +78,11 @@ public final class ProgressService {
     }
 
     /**
-     * Inscrit l'écriture de départ auprès de SHNetwork et lance l'écriture régulière des gains.
+     * Lance l'écriture régulière des gains.
      *
      * @param flushTicks intervalle entre deux écritures, en ticks
      */
     public void start(long flushTicks) {
-        bus.registerSaveTask(player -> depart(player.getUniqueId()));
         long period = flushTicks * 50L;
         db.scheduleWithFixedDelay(this::flushPending, period, period, TimeUnit.MILLISECONDS);
     }
@@ -137,35 +132,29 @@ public final class ProgressService {
     // ------------------------------------------------------------------ arrivée et départ
 
     /**
-     * Un joueur arrive : sa progression est lue en base une fois que le serveur qu'il quitte a fini d'écrire la sienne,
-     * puis remise sur le fil principal. Tant qu'elle n'est pas lue, rien ne compte pour lui.
+     * Un joueur arrive : sa progression est lue en base, puis remise sur le fil principal. Tant qu'elle n'est pas lue, rien ne compte pour lui.
      */
     public void join(Player player) {
         PlayerProgress data = new PlayerProgress(player.getUniqueId(), player.getName());
         players.put(data.uuid(), data);
-        Duration wait = Duration.ofSeconds(Math.max(0, plugin.getConfig().getInt("reseau.attente-depart-secondes", 30)));
-        load(data.uuid(), wait, loaded -> applyLoaded(data, loaded));
+        load(data.uuid(), loaded -> applyLoaded(data, loaded));
     }
 
-    private void load(UUID uuid, Duration wait, Consumer<Loaded> applied) {
+    private void load(UUID uuid, Consumer<Loaded> applied) {
         // le départ de ce serveur encore en cours d'écriture (reconnexion rapide) passe avant la lecture ; une écriture
         // régulière en cours est devant elle sur le fil des écritures
         CompletableFuture<Void> previous = departures.remove(uuid);
-        CompletableFuture<Boolean> barrier = bus.awaitSaved(uuid, wait);
-        CompletableFuture<Boolean> ready = previous == null ? barrier
-            : barrier.thenCombine(previous.handle((v, e) -> null), (saved, ignored) -> saved);
-        ready.whenComplete((saved, error) -> {
-            if (error != null || !Boolean.TRUE.equals(saved)) {
-                plugin.getLogger().warning("Départ de " + uuid + " non confirmé par l'autre serveur, progression lue telle qu'elle est en base.");
-            }
+        if (previous == null) {
             io(() -> read(uuid, applied, 1));
-        });
+            return;
+        }
+        previous.whenComplete((saved, error) -> io(() -> read(uuid, applied, 1)));
     }
 
     private void read(UUID uuid, Consumer<Loaded> applied, int attempt) {
         try {
             Loaded loaded = store.loadPlayer(uuid);
-            bus.sync(() -> applied.accept(loaded));
+            plugin.runOnServerThread(() -> applied.accept(loaded));
         } catch (SQLException e) {
             if (attempt < ATTEMPTS) {
                 plugin.getLogger().log(Level.WARNING, "Lecture de la progression de " + uuid + " impossible (essai " + attempt + "), nouvel essai : " + e.getMessage());
@@ -229,8 +218,7 @@ public final class ProgressService {
 
     /**
      * Le joueur part : il quitte la mémoire, puis une seule écriture de ses gains est mise sur le fil des écritures,
-     * avant qu'il arrive sur un autre serveur. Appelé par SHNetwork pendant PlayerQuitEvent et par le plugin lui-même :
-     * le second appel rend la même écriture.
+     * avant qu'il arrive sur un autre serveur. Un second appel rend la même écriture.
      */
     public CompletableFuture<Void> depart(UUID uuid) {
         PlayerProgress data = players.remove(uuid);
@@ -465,7 +453,7 @@ public final class ProgressService {
             }
             Map<String, Integer> result = progress;
             SQLException error = failure;
-            bus.sync(() -> done.accept(result, error));
+            plugin.runOnServerThread(() -> done.accept(result, error));
         });
     }
 }

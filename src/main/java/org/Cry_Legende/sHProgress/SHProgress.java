@@ -11,9 +11,6 @@ import org.Cry_Legende.sHProgress.listeners.CraftItemListener;
 import org.Cry_Legende.sHProgress.listeners.EntityKillListener;
 import org.Cry_Legende.sHProgress.listeners.PlayerConnectionListener;
 import org.Cry_Legende.sHProgress.listeners.PlayerConsumeListener;
-import org.Cry_Legende.sHProgress.network.LocalBus;
-import org.Cry_Legende.sHProgress.network.NetBus;
-import org.Cry_Legende.sHProgress.network.ShNetworkBus;
 import org.Cry_Legende.sHProgress.tab.Viewers;
 import org.Cry_Legende.sHProgress.tree.ServerIcons;
 import org.Cry_Legende.sHProgress.tree.Trees;
@@ -97,9 +94,8 @@ public final class SHProgress extends JavaPlugin {
             return;
         }
 
-        NetBus bus = openBus();
         this.viewers = new Viewers(this, trees);
-        this.progress = new ProgressService(this, trees, store, bus, viewers);
+        this.progress = new ProgressService(this, trees, store, viewers);
         viewers.bind(progress);
 
         ShProgressCommand command = new ShProgressCommand(this);
@@ -168,20 +164,6 @@ public final class SHProgress extends JavaPlugin {
             getServer().getPluginManager().disablePlugin(this);
             return false;
         }
-    }
-
-    /** SHNetwork, quand il est là et que reseau.actif est vrai : attend l'écriture du serveur que le joueur quitte. */
-    private NetBus openBus() {
-        if (getConfig().getBoolean("reseau.actif", true) && Bukkit.getPluginManager().isPluginEnabled("SHNetwork")) {
-            try {
-                NetBus bus = ShNetworkBus.open();
-                getLogger().info("SHNetwork détecté : un joueur attend l'écriture du serveur qu'il quitte.");
-                return bus;
-            } catch (RuntimeException | LinkageError e) {
-                getLogger().severe("SHNetwork présent mais inutilisable, aucune attente au départ des joueurs : " + e);
-            }
-        }
-        return new LocalBus(this);
     }
 
     /** Premier démarrage : installe l'arbre par défaut (identifiants "tree/...", utilisés par SHCrates). */

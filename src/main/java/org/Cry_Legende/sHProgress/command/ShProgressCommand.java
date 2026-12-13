@@ -33,7 +33,7 @@ public final class ShProgressCommand implements BasicCommand {
     private static final List<String> SUBCOMMANDS = List.of("progress", "reload", "info");
     /** Options lues une seule fois au démarrage : les relire demande un redémarrage. */
     private static final List<String> RESTART_KEYS = List.of("base-de-donnees.url", "base-de-donnees.utilisateur",
-        "base-de-donnees.mot-de-passe", "base-de-donnees.delai-ms", "base-de-donnees.sauvegarde-secondes", "reseau.actif",
+        "base-de-donnees.mot-de-passe", "base-de-donnees.delai-ms", "base-de-donnees.sauvegarde-secondes",
         "cacher-progres-vanilla");
 
     private final SHProgress plugin;

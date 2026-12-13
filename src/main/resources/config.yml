@@ -26,8 +26,8 @@
 #
 # Les textes des commandes sont dans 'messages.yml'.
 #
-# Se rechargent avec /shprogress reload : 'affichage', 'reseau.attente-depart-secondes'.
-# Demandent un redémarrage : 'base-de-donnees', 'reseau.actif', 'cacher-progres-vanilla'.
+# Se rechargent avec /shprogress reload : 'affichage'.
+# Demandent un redémarrage : 'base-de-donnees', 'cacher-progres-vanilla'.
 #
 # ======================================================================== #
 
@@ -45,14 +45,6 @@ base-de-donnees:
   delai-ms: 3000
   # Intervalle, en secondes, entre deux écritures des gains en attente dans la base
   sauvegarde-secondes: 60
-
-# Avec SHNetwork et plusieurs serveurs Opale
-reseau:
-  # Un joueur qui arrive attend que le serveur qu'il quitte ait fini d'écrire sa progression avant qu'elle soit lue
-  # en base. Sans SHNetwork, ou à false, il n'attend personne.
-  actif: true
-  # Temps maximal, en secondes, de cette attente
-  attente-depart-secondes: 30
 
 # Envoi des onglets et des barres au client
 affichage:

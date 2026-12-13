@@ -25,7 +25,7 @@ Utilisé sur : **Opale**.
 ## Dépendances
 
 - Obligatoires : `packetevents`, une base MariaDB
-- Optionnelles : `SHNetwork` (un joueur attend l'écriture du serveur qu'il quitte avant que sa progression soit lue), `PlaceholderAPI` (placeholders dans `options.afficher-si`)
+- Optionnelles : `PlaceholderAPI` (placeholders dans `options.afficher-si`)
 
 ## Commandes
 
@@ -64,8 +64,6 @@ Clés de `config.yml`
 |---|---|
 | `base-de-donnees.url`, `utilisateur`, `mot-de-passe`, `delai-ms` | Accès à MariaDB (redémarrage) |
 | `base-de-donnees.sauvegarde-secondes` | Intervalle entre deux écritures des gains en base (redémarrage) |
-| `reseau.actif` | Avec SHNetwork, un joueur qui arrive attend l'écriture du serveur qu'il quitte (redémarrage) |
-| `reseau.attente-depart-secondes` | Attente maximale de cette écriture |
 | `affichage.delai-onglets-ticks` | Délai entre l'arrivée d'un joueur et l'envoi des arbres à son client |
 | `affichage.rafraichissement-secondes` | Intervalle entre deux envois des barres en cours ; un progrès terminé part tout de suite |
 | `affichage.plafond-criteres` | Nombre maximal de critères envoyés au client par progrès (100 par défaut, 0 = aucun plafond) |
