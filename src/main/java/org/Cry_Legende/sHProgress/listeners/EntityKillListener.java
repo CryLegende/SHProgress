@@ -26,9 +26,13 @@ public class EntityKillListener implements Listener {
             return;
         }
 
-        // l'index gère le mot-clé "any"
+        // l'index gère le mot-clé "any" ; une pile WildStacker tuée d'un coup compte chacune de ses créatures mortes
+        int deaths = 0;
         for (ConfiguredAdvancement advConfig : manager.lookup("killentity", event.getEntityType().name())) {
-            progress.gain(player, advConfig, 1);
+            if (deaths == 0) {
+                deaths = StackKills.deaths(event.getEntity());
+            }
+            progress.gain(player, advConfig, deaths);
         }
     }
 }

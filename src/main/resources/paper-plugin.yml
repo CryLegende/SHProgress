@@ -17,6 +17,11 @@ dependencies:
       load: BEFORE
       required: false
       join-classpath: true
+    # Facultatif : sans WildStacker chaque mort compte 1 (une pile tuée d'un coup compte ses créatures mortes avec lui)
+    WildStacker:
+      load: BEFORE
+      required: false
+      join-classpath: true
 
 permissions:
   shprogress.admin:

@@ -62,7 +62,7 @@ advancements:
     #   - BlockBreak: Casser un bloc.
     #   - BlockPlace: Poser un bloc.
     #   - CraftItem: Fabriquer un objet.
-    #   - killentity: Tuer une entité.
+    #   - killentity: Tuer une entité (une pile WildStacker tuée d'un coup compte chacune de ses créatures).
     #   - consume: Manger ou boire un objet.
     #   - impossible: Ne peut être progressé que par une commande admin.
     type: BlockBreak

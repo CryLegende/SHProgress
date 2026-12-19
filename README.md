@@ -25,7 +25,7 @@ Utilisé sur : **Opale**.
 ## Dépendances
 
 - Obligatoires : `packetevents`, une base MariaDB
-- Optionnelles : `PlaceholderAPI` (placeholders dans `options.afficher-si`)
+- Optionnelles : `PlaceholderAPI` (placeholders dans `options.afficher-si`), `WildStacker` (progrès `killentity` : une pile tuée d'un coup compte chacune de ses créatures, sinon chaque mort vaut 1)
 
 ## Commandes
 
