@@ -31,6 +31,12 @@ public final class Messages {
         messages = loaded;
     }
 
+    /** Texte tel qu'il est écrit, sans préfixe ; vide quand la clé manque partout. */
+    public String raw(String key) {
+        String text = messages.getString(key);
+        return text == null ? "" : text;
+    }
+
     /**
      * Texte précédé du préfixe, couleurs appliquées.
      *
@@ -38,10 +44,7 @@ public final class Messages {
      */
     public String get(String key, String... replacements) {
         // getString(clé) lit le fichier du serveur puis celui du jar ; getString(clé, défaut) ignorerait celui du jar
-        String text = messages.getString(key);
-        if (text == null) {
-            text = "";
-        }
+        String text = raw(key);
         for (int i = 0; i + 1 < replacements.length; i += 2) {
             text = text.replace(replacements[i], replacements[i + 1]);
         }

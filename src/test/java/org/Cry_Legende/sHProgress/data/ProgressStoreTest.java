@@ -6,6 +6,7 @@ import org.Cry_Legende.sHProgress.data.ProgressStore.Gain;
 import org.Cry_Legende.sHProgress.data.ProgressStore.ImportMismatch;
 import org.Cry_Legende.sHProgress.data.ProgressStore.ImportResult;
 import org.Cry_Legende.sHProgress.data.ProgressStore.Loaded;
+import org.Cry_Legende.sHProgress.tree.First;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -138,6 +139,41 @@ class ProgressStoreTest {
         Loaded nobody = store.loadPlayer(UUID.randomUUID());
         assertTrue(nobody.progress().isEmpty());
         assertTrue(nobody.rewarded().isEmpty());
+    }
+
+    @Test
+    void theFirstPlayerIsKeptOnceEvenWhenManyFinishTogether() throws Exception {
+        List<UUID> winners = new CopyOnWriteArrayList<>();
+        parallel(16, () -> {
+            UUID player = UUID.randomUUID();
+            if (store.claimFirst("tree/a", player, "J" + player.toString().substring(0, 5), 42L)) {
+                winners.add(player);
+            }
+        });
+        assertEquals(1, winners.size());
+        Map<String, First> firsts = store.loadFirsts();
+        assertEquals(new First("J" + winners.get(0).toString().substring(0, 5), 42L), firsts.get("tree/a"));
+        // nom retiré par le staff : la place reste prise
+        store.clearFirst("tree/a");
+        assertEquals(First.UNKNOWN, store.loadFirsts().get("tree/a"));
+        assertFalse(store.claimFirst("tree/a", UUID.randomUUID(), "Autre", 43L));
+    }
+
+    @Test
+    void whatWasFinishedBeforeTheFirstsHasNoName() throws Exception {
+        try (java.sql.Connection c = pool.getConnection(); java.sql.Statement st = c.createStatement()) {
+            st.executeUpdate("DROP TABLE " + ProgressStore.FIRSTS);
+            // reste d'une création arrêtée au milieu
+            st.executeUpdate("CREATE TABLE " + ProgressStore.FIRSTS + "_new (advancement VARCHAR(128))");
+        }
+        store.claimReward(UUID.randomUUID(), "tree/a", 1L);
+        store.claimReward(UUID.randomUUID(), "tree/a", 2L);
+        store.createTables();
+        assertEquals(Map.of("tree/a", First.UNKNOWN), store.loadFirsts());
+        assertFalse(store.claimFirst("tree/a", UUID.randomUUID(), "Tard", 3L), "quelqu'un l'avait déjà terminé");
+        assertTrue(store.claimFirst("tree/b", UUID.randomUUID(), "Vrai", 3L));
+        store.createTables(); // un démarrage suivant ne touche plus à la table
+        assertEquals(new First("Vrai", 3L), store.loadFirsts().get("tree/b"));
     }
 
     private static Map<UUID, Map<String, Integer>> files(UUID first, UUID second) {

@@ -1,14 +1,15 @@
 package org.Cry_Legende.sHProgress.tab;
 
+import org.Cry_Legende.sHProgress.tree.First;
 import org.Cry_Legende.sHProgress.tree.Trees;
 
 import java.util.HashSet;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Ce que le client d'un joueur a reçu. Tout est lu et écrit par le fil principal, sauf les barres en attente que les
- * fils des régions notent.
+ * Ce que le client d'un joueur a reçu. Tout est lu et écrit par le fil principal, sauf l'onglet demandé que le fil
+ * réseau note.
  */
 public final class Viewer {
 
@@ -16,13 +17,15 @@ public final class Viewer {
     volatile Trees sent;
     /** Onglets que le client a reçus. */
     final Set<String> shownTabs = new HashSet<>();
-    /** Barre que le client montre pour chaque progrès, par rang du progrès dans {@link #sent}. */
-    int[] shown = new int[0];
-    /** Progrès dont le compteur a bougé depuis le dernier passage, par identifiant. */
-    final ConcurrentHashMap<String, Boolean> pending = new ConcurrentHashMap<>();
+    /** Compte écrit dans la description de chaque progrès, par rang du progrès dans {@link #sent}. */
+    int[] written = new int[0];
+    /** Premier joueur du serveur écrit dans la description de chaque progrès, par rang. */
+    First[] firsts = new First[0];
+    /** Racine de l'onglet que le joueur vient d'ouvrir, null quand rien n'est demandé. */
+    final AtomicReference<String> opened = new AtomicReference<>();
 
-    /** Note qu'un progrès a bougé : sa barre part au prochain passage de l'affichage groupé. */
-    public void mark(String advancementId) {
-        pending.put(advancementId, Boolean.TRUE);
+    /** Les arbres que le client montre, ou null avant le premier envoi. */
+    public Trees sent() {
+        return sent;
     }
 }

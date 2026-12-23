@@ -6,16 +6,12 @@ import com.github.retrooper.packetevents.protocol.advancements.AdvancementProgre
 import com.github.retrooper.packetevents.resources.ResourceLocation;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAdvancements;
 import org.Cry_Legende.sHProgress.tree.Criteria;
-import org.Cry_Legende.sHProgress.tree.Trees;
 
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.ToIntFunction;
 
 /**
  * Paquets « mise à jour des progrès » construits à partir du modèle d'onglet. Rien n'est jamais « reset » : le serveur
@@ -51,26 +47,16 @@ public final class TabPackets {
     }
 
     /**
-     * Les onglets donnés avec la barre de chacun de leurs progrès, sans toast. {@code removed} retire d'abord les
-     * progrès que le client a déjà (renvoi d'un onglet).
-     *
-     * @param bar valeur de la barre d'un progrès affiché (jamais appelée pour une racine, toujours faite)
+     * Progrès ajoutés avec leur barre, sans toast. {@code removed} est retiré d'abord : un client ne change le texte d'un
+     * progrès qu'il a déjà que s'il est retiré puis remis (les versions d'avant 26 gardent sinon l'ancien texte).
      */
-    public static WrapperPlayServerUpdateAdvancements tabs(Collection<Trees.Tab> tabs, Set<ResourceLocation> removed, ToIntFunction<Trees.Node> bar) {
-        List<AdvancementHolder> holders = new ArrayList<>();
-        Map<ResourceLocation, AdvancementProgress> progress = new HashMap<>();
-        for (Trees.Tab tab : tabs) {
-            holders.addAll(tab.holders());
-            for (Trees.Node node : tab.nodes()) {
-                progress.put(node.id(), progress(node.max(), node.isRoot() ? node.max() : bar.applyAsInt(node)));
-            }
-        }
-        return new WrapperPlayServerUpdateAdvancements(false, holders, removed, progress, false);
+    static WrapperPlayServerUpdateAdvancements silent(List<AdvancementHolder> added, Set<ResourceLocation> removed, Map<ResourceLocation, AdvancementProgress> progress) {
+        return new WrapperPlayServerUpdateAdvancements(false, added, removed, progress, false);
     }
 
-    /** Barres qui changent ; {@code toast} à vrai seulement pour la fin d'un progrès. */
-    public static WrapperPlayServerUpdateAdvancements update(Map<ResourceLocation, AdvancementProgress> progress, boolean toast) {
-        return new WrapperPlayServerUpdateAdvancements(false, List.of(), Set.of(), progress, toast);
+    /** Progrès qui viennent de se terminer, avec leur toast. */
+    static WrapperPlayServerUpdateAdvancements toast(Map<ResourceLocation, AdvancementProgress> done) {
+        return new WrapperPlayServerUpdateAdvancements(false, List.of(), Set.of(), done, true);
     }
 
     /** Retire des progrès du client. */

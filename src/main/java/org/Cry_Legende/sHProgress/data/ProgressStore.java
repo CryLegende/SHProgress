@@ -2,6 +2,7 @@ package org.Cry_Legende.sHProgress.data;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import org.Cry_Legende.sHProgress.tree.First;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -25,6 +26,7 @@ public class ProgressStore {
 
     public static final String PROGRESS = "shprogress_progress";
     public static final String REWARDS = "shprogress_rewards";
+    public static final String FIRSTS = "shprogress_first";
 
     /** Gain en attente d'écriture : la somme ajoutée et la quantité qui termine le progrès (plafond). */
     public record Gain(int amount, int cap) {
@@ -90,6 +92,57 @@ public class ProgressStore {
                     + "PRIMARY KEY (uuid, advancement)"
                     + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
             }
+            if (!exists(st, FIRSTS)) {
+                // un progrès déjà terminé par quelqu'un n'a plus de premier à trouver : sa place est prise, sans nom. La table
+                // ne reçoit son nom qu'une fois remplie : arrêtée au milieu, la création recommence au démarrage suivant
+                String filling = FIRSTS + "_new";
+                st.executeUpdate("DROP TABLE IF EXISTS " + filling);
+                st.executeUpdate("CREATE TABLE " + filling + " ("
+                    + "advancement VARCHAR(128) NOT NULL PRIMARY KEY, "
+                    + "uuid CHAR(36) NULL, "
+                    + "name VARCHAR(32) NULL, "
+                    + "done_at BIGINT NOT NULL DEFAULT 0"
+                    + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+                st.executeUpdate("INSERT INTO " + filling + " (advancement) SELECT DISTINCT advancement FROM " + REWARDS);
+                st.executeUpdate("ALTER TABLE " + filling + " RENAME TO " + FIRSTS);
+            }
+        }
+    }
+
+    /** Premier joueur noté pour chaque progrès ({@link First#UNKNOWN} quand la place est prise sans que l'on sache par qui). */
+    public Map<String, First> loadFirsts() throws SQLException {
+        Map<String, First> firsts = new HashMap<>();
+        try (Connection c = pool.getConnection(); Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT advancement, name, done_at FROM " + FIRSTS)) {
+            while (rs.next()) {
+                String name = rs.getString(2);
+                firsts.put(rs.getString(1), name == null || name.isBlank() ? First.UNKNOWN : new First(name, rs.getLong(3)));
+            }
+        }
+        return firsts;
+    }
+
+    /**
+     * Note le premier joueur d'un progrès, ou prend la place sans nom ({@code uuid} et {@code name} nuls). Vrai pour le
+     * seul appel qui crée la ligne : deux joueurs qui terminent au même instant n'ont jamais la place tous les deux.
+     */
+    public boolean claimFirst(String advancement, UUID uuid, String name, long at) throws SQLException {
+        try (Connection c = pool.getConnection();
+             PreparedStatement ps = c.prepareStatement("INSERT IGNORE INTO " + FIRSTS + " (advancement, uuid, name, done_at) VALUES (?, ?, ?, ?)")) {
+            ps.setString(1, advancement);
+            ps.setString(2, uuid == null ? null : uuid.toString());
+            ps.setString(3, name);
+            ps.setLong(4, at);
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    /** Retire le nom du premier joueur d'un progrès ; la place reste prise, personne d'autre ne l'aura. */
+    public void clearFirst(String advancement) throws SQLException {
+        try (Connection c = pool.getConnection();
+             PreparedStatement ps = c.prepareStatement("UPDATE " + FIRSTS + " SET uuid = NULL, name = NULL, done_at = 0 WHERE advancement = ?")) {
+            ps.setString(1, advancement);
+            ps.executeUpdate();
         }
     }
 

@@ -17,6 +17,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 
 /**
  * Lit les fichiers de trees/ et construit les arbres : progrès configurés, index par type d'objectif et modèle
@@ -44,8 +46,10 @@ public final class TreeLoader {
     private static final String ROOT = "root";
     /** Types d'objectif dont le mot-clé « any » compte pour tout nom de bloc, d'objet ou de créature. */
     private static final Set<String> TYPES_WITH_ANY = Set.of("blockbreak", "craftitem", "killentity");
-    private static final String GREEN = "§a";
-    private static final String PURPLE = "§5";
+    static final String GREEN = "§a";
+    static final String PURPLE = "§5";
+    // l'espace d'un nombre (« 5 000 ») ne doit pas couper une ligne
+    private static final Pattern THOUSANDS = Pattern.compile("(?<=\\d) (?=\\d{3}(?!\\d))");
 
     private final Logger log;
     private final Icons icons;
@@ -60,12 +64,13 @@ public final class TreeLoader {
         final Map<String, ConfiguredAdvancement> configured = new LinkedHashMap<>();
         final Map<String, Trees.Node> nodes = new LinkedHashMap<>();
         final Map<String, Trees.Tab> tabs = new LinkedHashMap<>();
+        final Map<String, Integer> order = new HashMap<>();
         final Map<String, List<ConfiguredAdvancement>> byType = new HashMap<>();
         final Set<String> usedPaths = new HashSet<>();
         int count;
     }
 
-    public Trees load(File treesFolder, int cap) {
+    public Trees load(File treesFolder, int cap, Texts texts) {
         if (!treesFolder.isDirectory()) {
             log.severe("Le dossier 'trees' est introuvable. Impossible de charger les progrès.");
             return new Trees(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), cap, 0);
@@ -75,11 +80,11 @@ public final class TreeLoader {
             log.info("Aucun fichier d'arbre (.yml) trouvé dans le dossier /trees/. Aucun progrès ne sera chargé.");
             return new Trees(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), cap, 0);
         }
-        // ordre des fichiers fixe : l'ordre des onglets du client ne dépend pas du système de fichiers
+        // ordre des fichiers fixe : l'ordre des onglets du client ne dépend pas du système de fichiers (« ordre » passe avant)
         Arrays.sort(files, java.util.Comparator.comparing(File::getName));
         Build build = new Build();
         for (File file : files) {
-            loadTree(file, build, cap);
+            loadTree(file, build, cap, texts);
         }
         return finish(build, cap);
     }
@@ -92,13 +97,15 @@ public final class TreeLoader {
         }
         Map<String, ObjectiveIndex> index = new HashMap<>();
         build.byType.forEach((type, list) -> index.put(type, ObjectiveIndex.build(list, TYPES_WITH_ANY.contains(type))));
+        Map<String, Trees.Tab> tabs = new LinkedHashMap<>();
+        build.tabs.values().stream().sorted(Comparator.comparingInt(tab -> build.order.get(tab.id()))).forEach(tab -> tabs.put(tab.id(), tab));
         Trees trees = new Trees(Collections.unmodifiableMap(build.configured), lower, Collections.unmodifiableMap(build.nodes),
-            Collections.unmodifiableMap(build.tabs), index, cap, build.count);
+            Collections.unmodifiableMap(tabs), index, cap, build.count);
         log.info("Chargement de " + build.nodes.size() + " progrès terminé pour " + build.tabs.size() + " arbres.");
         return trees;
     }
 
-    private void loadTree(File file, Build build, int cap) {
+    private void loadTree(File file, Build build, int cap, Texts texts) {
         String tabId = file.getName().substring(0, file.getName().length() - ".yml".length());
         FileConfiguration config = YamlConfiguration.loadConfiguration(file);
         ConfigurationSection options = config.getConfigurationSection("options");
@@ -116,12 +123,17 @@ public final class TreeLoader {
                     log.warning("Progrès '" + key + "' de l'arbre '" + tabId + "' ignoré : bloc invalide.");
                     continue;
                 }
-                ConfiguredAdvancement adv = new ConfiguredAdvancement(tabId, key, advSection);
+                if (!advSection.isSet("premier")) {
+                    advSection.set("premier", options.getBoolean("premier", true));
+                }
+                ConfiguredAdvancement adv = new ConfiguredAdvancement(tabId, key, advSection,
+                    problem -> log.warning("trees/" + file.getName() + " (advancements." + key + ") : " + problem + ". Ce progrès n'avancera pas seul."));
                 checkNames(file.getName(), key, adv);
                 pending.add(adv);
                 build.configured.put(adv.getFullId(), adv);
             }
         }
+        shareCounters(file.getName(), pending);
         Map<String, float[]> positions = layout(pending);
 
         String tabPath = path(tabId, "arbre", build);
@@ -136,7 +148,7 @@ public final class TreeLoader {
             false, false, rootPos[0], rootPos[1]);
         Advancement rootAdvancement = new Advancement(null, rootDisplay, Criteria.requirements(1), false);
         AdvancementHolder rootHolder = new AdvancementHolder(rootId, rootAdvancement, rootPos[0], rootPos[1]);
-        Trees.Node root = new Trees.Node(null, tabId, rootId, -1, 1, rootHolder);
+        Trees.Node root = new Trees.Node(tabId, rootId, rootHolder);
 
         List<Trees.Node> tabNodes = new ArrayList<>();
         tabNodes.add(root);
@@ -153,20 +165,20 @@ public final class TreeLoader {
                     continue;
                 }
                 float[] pos = positions.getOrDefault(conf.getId(), new float[] {1, 0});
-                int max = CriteriaCap.max(conf.getAmount(), cap);
-                AdvancementType type = frame(conf.getFrameType());
-                ResourceLocation id = new ResourceLocation(NAMESPACE, unique(build, tabPath + "/" + path(conf.getId(), "progrès", build)));
-                AdvancementDisplay display = new AdvancementDisplay(
-                    legacy(conf.getDisplayName()),
-                    description(conf.getDescription(), type == AdvancementType.CHALLENGE ? PURPLE : GREEN),
-                    icons.icon(conf.getDisplayItem(), log::warning),
-                    type, null, conf.isToast(), false, pos[0], pos[1]);
-                Advancement advancement = new Advancement(parent.id(), display, Criteria.requirements(max), false);
-                Trees.Node node = new Trees.Node(conf, tabId, id, build.count++, max, new AdvancementHolder(id, advancement, pos[0], pos[1]));
+                // l'identifiant d'un secret part au client : son nom dans le fichier dirait ce que c'est
+                String name = conf.isSecret() ? "secret_" + tabNodes.size() : path(conf.getId(), "progrès", build);
+                ResourceLocation id = new ResourceLocation(NAMESPACE, unique(build, tabPath + "/" + name));
+                int max = conf.isSecret() ? 1 : CriteriaCap.max(conf.getAmount(), cap);
+                Display display = new Display(conf, id, parent.id(), frame(conf.getFrameType()), icons.icon(conf.getDisplayItem(), log::warning),
+                    conf.isSecret() ? icons.icon(texts.secretIcon(), log::warning) : null, max, pos[0], pos[1], texts);
+                Trees.Node node = new Trees.Node(conf, tabId, id, build.count++, parent.index(), max, display);
                 tabNodes.add(node);
                 placed.put(conf.getId(), node);
                 build.nodes.put(conf.getFullId(), node);
-                build.byType.computeIfAbsent(conf.getType(), k -> new ArrayList<>()).add(conf);
+                if (conf.getCounterOf() == null) {
+                    // un palier avance avec le compteur du premier : seul celui-ci est cherché par les évènements
+                    build.byType.computeIfAbsent(conf.getType(), k -> new ArrayList<>()).add(conf);
+                }
                 iterator.remove();
             }
         } while (last > pending.size() && !pending.isEmpty());
@@ -176,13 +188,35 @@ public final class TreeLoader {
             pending.forEach(adv -> log.severe("- " + adv.getId()));
         }
 
-        List<AdvancementHolder> holders = new ArrayList<>(tabNodes.size());
         Set<ResourceLocation> ids = new HashSet<>();
         for (Trees.Node node : tabNodes) {
-            holders.add(node.holder());
             ids.add(node.id());
         }
-        build.tabs.put(tabId, new Trees.Tab(tabId, options.getString("afficher-si", ""), List.copyOf(tabNodes), List.copyOf(holders), Set.copyOf(ids)));
+        build.order.put(tabId, options.getInt("ordre", 0));
+        build.tabs.put(tabId, new Trees.Tab(tabId, options.getString("afficher-si", ""), List.copyOf(tabNodes), Set.copyOf(ids)));
+    }
+
+    /** Les paliers (« compteur ») rejoignent le compteur de leur premier progrès. */
+    private void shareCounters(String file, List<ConfiguredAdvancement> advancements) {
+        Map<String, ConfiguredAdvancement> byId = new HashMap<>();
+        advancements.forEach(adv -> byId.put(adv.getId(), adv));
+        Map<ConfiguredAdvancement, List<ConfiguredAdvancement>> tiers = new LinkedHashMap<>();
+        for (ConfiguredAdvancement adv : advancements) {
+            if (adv.getCounterOf() == null) {
+                continue;
+            }
+            ConfiguredAdvancement first = byId.get(adv.getCounterOf());
+            if (first == null || first.getCounterOf() != null) {
+                log.warning("trees/" + file + " (advancements." + adv.getId() + ".compteur) : « " + adv.getCounterOf()
+                    + " » n'est pas un progrès de ce fichier, ou c'est lui-même un palier. Ce palier n'avancera pas.");
+                continue;
+            }
+            tiers.computeIfAbsent(first, key -> new ArrayList<>(List.of(key))).add(adv);
+        }
+        tiers.forEach((first, list) -> {
+            Counter shared = new Counter(first, list);
+            list.forEach(adv -> adv.share(shared));
+        });
     }
 
     /** Chemin d'identifiant du nom ; prévient dans la console quand il a dû être écrit autrement qu'en minuscules. */
@@ -218,7 +252,7 @@ public final class TreeLoader {
      * Vide quand le texte l'est.
      */
     static Component description(String text, String frameColor) {
-        String colored = colors(text);
+        String colored = THOUSANDS.matcher(colors(text)).replaceAll(String.valueOf(Texts.NO_BREAK));
         if (colored.isEmpty()) {
             return Component.empty();
         }

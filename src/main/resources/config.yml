@@ -3,9 +3,9 @@
 # ======================================================================== #
 #
 # Plugin : arbres de progrès personnalisés (onglet des progrès, touche L). Chaque fichier de plugins/SHProgress/trees/
-# est un onglet ; default_tree.yml et documentation.yml décrivent tous les types d'objectifs, les récompenses et
-# l'affichage. La progression de chaque joueur est dans la base de données (section 'base-de-donnees' ci-dessous),
-# partagée par tous les serveurs. Les progrès du jeu sont cachés (option 'cacher-progres-vanilla').
+# est un onglet ; documentation.yml, réécrit par le plugin à chaque démarrage, explique toutes les options d'un arbre.
+# La progression de chaque joueur est dans la base de données (section 'base-de-donnees' ci-dessous), partagée par tous
+# les serveurs. Les progrès du jeu sont cachés (option 'cacher-progres-vanilla').
 #
 # Commandes (alias /shp) :
 #   /shprogress progress <joueur> <arbre/progrès> <quantité>   Fait progresser un joueur connecté.   shprogress.admin.progress
@@ -15,28 +15,33 @@
 #                                                               configuration, les textes et les arbres
 #                                                               actuels restent actifs et le fichier
 #                                                               fautif est indiqué. Les onglets des
-#                                                               joueurs connectés sont renvoyés, sans
-#                                                               toast ni récompense. La base n'est pas
-#                                                               touchée.
+#                                                               joueurs connectés sont renvoyés sans
+#                                                               toast ; un progrès que les nouveaux
+#                                                               arbres terminent est récompensé comme à
+#                                                               leur arrivée.
 #   /shprogress info <joueur>                                   Progrès terminés par arbre et progrès  shprogress.admin.info
 #                                                               les plus avancés d'un joueur, connecté
 #                                                               ou non (lu en base).
+#   /shprogress clearfirst <arbre/progrès>                      Retire le nom du premier joueur du     shprogress.admin.clearfirst
+#                                                               serveur d'un progrès. Personne d'autre
+#                                                               ne prend sa place.
 #
 # shprogress.admin donne toutes les permissions ci-dessus (op par défaut) ; chacune se donne aussi séparément.
+# shprogress.bypass.premier (op par défaut, à donner au staff) : ce joueur n'est jamais noté comme premier du serveur.
 #
-# Les textes des commandes sont dans 'messages.yml'.
+# Les textes des commandes et ceux ajoutés dans l'onglet (compte, premier, secrets) sont dans 'messages.yml'.
 #
-# Se rechargent avec /shprogress reload : 'affichage'.
+# Se rechargent avec /shprogress reload : 'affichage', 'releves', 'recompenses'.
 # Demandent un redémarrage : 'base-de-donnees', 'cacher-progres-vanilla'.
 #
 # ======================================================================== #
 
-# Base partagée par tous les serveurs : tables shprogress_progress (uuid, advancement, progress) et
-# shprogress_rewards (uuid, advancement, claimed_at), créées au démarrage si l'utilisateur a le droit CREATE (sinon
-# avec sql/schema.sql). Les compteurs sont gardés en mémoire pendant la partie et ajoutés à la base
-# (progression = progression + gain, plafonnée à la quantité) à intervalle régulier, au départ du joueur et à l'arrêt,
-# jamais en écrasant la valeur lue à l'arrivée. La récompense d'un progrès est réservée en base : une seule fois pour
-# tout le réseau.
+# Base partagée par tous les serveurs : tables shprogress_progress (uuid, advancement, progress), shprogress_rewards
+# (uuid, advancement, claimed_at) et shprogress_first (advancement, uuid, name, done_at), créées au démarrage si
+# l'utilisateur a le droit CREATE (sinon avec sql/schema.sql). Les compteurs sont gardés en mémoire pendant la partie et
+# ajoutés à la base (progression = progression + gain, plafonnée à la quantité) à intervalle régulier, au départ du joueur
+# et à l'arrêt, jamais en écrasant la valeur lue à l'arrivée. La récompense d'un progrès est réservée en base : une seule
+# fois pour tout le réseau.
 base-de-donnees:
   url: "jdbc:mariadb://127.0.0.1:3306/minecraft"
   utilisateur: CHANGE_ME
@@ -46,21 +51,43 @@ base-de-donnees:
   # Intervalle, en secondes, entre deux écritures des gains en attente dans la base
   sauvegarde-secondes: 60
 
-# Envoi des onglets et des barres au client
+# Envoi des onglets au client. Les onglets partent une fois, à l'arrivée du joueur. Ensuite, rien ne part pendant qu'il
+# joue : le compte écrit sous chaque progrès (« 750 / 5 000 ») et sa barre sont mis à jour quand il ouvre l'écran ou
+# change d'onglet, et seulement pour ceux qui ont changé. Un progrès terminé part tout de suite, avec son toast et ses
+# récompenses.
 affichage:
   # Délai, en ticks (20 = 1 s), entre l'arrivée d'un joueur et l'envoi de ses onglets (touche L). Les compteurs avancent
   # pendant ce temps ; l'onglet, lui, attend. 0 = dès que la progression du joueur est lue.
   delai-onglets-ticks: 100
-  # Intervalle, en secondes, entre deux envois au client des barres de progrès en cours. Seuls les progrès dont la barre
-  # a changé partent. Un progrès terminé part tout de suite, avec son toast et ses récompenses. Les compteurs eux sont
-  # toujours exacts.
-  rafraichissement-secondes: 10
-  # Nombre maximal de critères envoyés au client par progrès. Le client reçoit un critère par unité de la quantité
-  # (« amount ») : un progrès de 5000 pèse 5000 critères. Au-delà du plafond, la barre montre le compteur réel ramené
-  # proportionnellement (750 sur 1500 s'affiche 50/100). Les compteurs, les quantités, les textes et les récompenses ne
-  # changent pas, et le progrès ne se termine qu'à sa quantité réelle. Un progrès dont la quantité ne dépasse pas le
-  # plafond garde une unité par critère. 0 = pas de plafond.
-  plafond-criteres: 100
+  # Cases de la petite barre du jeu, à droite du titre, au plus. Le client reçoit un critère par case : une barre de 5000
+  # cases pèse 5000 critères par joueur et fait ramer les petits PC. Au-delà du plafond, elle montre le compteur réel
+  # ramené proportionnellement (750 sur 1 500 s'affiche 5/10) ; le vrai compte est écrit dessous. Les compteurs, les
+  # quantités et les récompenses ne changent pas. Un progrès dont la quantité ne dépasse pas le plafond a une case par
+  # unité. 0 = pas de plafond.
+  plafond-criteres: 10
+  # Icône d'un progrès secret (« secret: true » dans un arbre) que le joueur n'a pas encore réussi
+  icone-secret: BOOK
+
+# Progrès de type « placeholder » : ils sont lus à l'arrivée du joueur, quand il ouvre leur onglet, puis à cet
+# intervalle, en secondes, pour chaque joueur connecté. Un progrès peut avoir le sien (« releve-secondes » dans l'arbre).
+# Les zones sont regardées chaque seconde. Un progrès terminé n'est plus lu.
+releves:
+  secondes: 30
+
+# Récompenses de plusieurs progrès terminés d'un coup : un nouvel onglet ou un nouveau palier que le joueur avait déjà
+# atteint avant qu'il existe, par exemple.
+recompenses:
+  # À partir de ce nombre, une seule ligne dans le chat (messages.yml, « groupe ») remplace leurs messages et leurs toasts.
+  # Leurs commandes sont lancées quand même, l'une après l'autre.
+  grouper-des: 3
+  # Commandes lancées une seule fois pour le groupe
+  commandes-groupe:
+    - "ps %player% recompense"
+  # Commandes de récompense qui ne sont pas lancées dans un groupe, par leur premier mot : les sons
+  commandes-sautees:
+    - "ps"
+  # Ticks entre deux récompenses d'un même groupe
+  intervalle-ticks: 10
 
 # Cache les progrès du jeu (onglets Histoire, Nether, Aventure... et leurs annonces) par un datapack, sauf les progrès
 # des recettes. Le datapack est écrit dans plugins/SHProgress/datapack au démarrage.

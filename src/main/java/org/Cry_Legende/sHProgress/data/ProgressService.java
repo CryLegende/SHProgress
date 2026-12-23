@@ -6,6 +6,8 @@ import org.Cry_Legende.sHProgress.data.ProgressStore.Gain;
 import org.Cry_Legende.sHProgress.data.ProgressStore.Loaded;
 import org.Cry_Legende.sHProgress.tab.Viewers;
 import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
+import org.Cry_Legende.sHProgress.tree.Counter;
+import org.Cry_Legende.sHProgress.tree.First;
 import org.Cry_Legende.sHProgress.tree.TreeManager;
 import org.Cry_Legende.sHProgress.tree.Trees;
 import org.bukkit.Bukkit;
@@ -15,6 +17,7 @@ import org.bukkit.plugin.IllegalPluginAccessException;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -46,8 +49,20 @@ public final class ProgressService {
     /** Temps maximal de l'écriture finale des gains à l'arrêt. */
     private static final long FINAL_WRITE_MS = 10_000L;
 
-    /** Récompense réservée en base dont le paiement attend le fil principal. */
-    private record Payout(UUID uuid, String advancement) {
+    /** Permission des joueurs (le staff) qui ne sont jamais notés comme premier du serveur. */
+    private static final String NEVER_FIRST = "shprogress.bypass.premier";
+
+    /** Récompense réservée en base dont le paiement attend le fil principal ; {@code first} : le joueur est le premier du serveur. */
+    private record Payout(UUID uuid, String name, ConfiguredAdvancement conf, boolean first) {
+    }
+
+    /**
+     * Progrès qu'un joueur vient de terminer, à récompenser ensemble.
+     *
+     * @param live      vrai s'il les termine maintenant ; faux s'il les avait déjà atteints avant que le plugin le voie
+     * @param canBeLead vrai si ce joueur peut être noté comme premier du serveur
+     */
+    private record Batch(UUID uuid, String name, List<ConfiguredAdvancement> confs, boolean live, boolean canBeLead) {
     }
 
     private final SHProgress plugin;
@@ -61,12 +76,16 @@ public final class ProgressService {
     private final Map<UUID, CompletableFuture<Void>> departures = new ConcurrentHashMap<>();
     private final Map<Long, Payout> handedOver = new ConcurrentHashMap<>();
     private final AtomicLong payoutIds = new AtomicLong();
+    /** Premier joueur de chaque progrès, lu au démarrage ; absent tant que personne ne l'a terminé. */
+    private final Map<String, First> firsts = new ConcurrentHashMap<>();
+    private final Readings readings;
 
     public ProgressService(SHProgress plugin, TreeManager trees, ProgressStore store, Viewers viewers) {
         this.plugin = plugin;
         this.trees = trees;
         this.store = store;
         this.viewers = viewers;
+        this.readings = new Readings(plugin, this);
         this.writer = new GainWriter(store, plugin.getLogger(), ATTEMPTS, 500L);
         this.db = new ScheduledThreadPoolExecutor(1, task -> {
             Thread thread = new Thread(task, "SHProgress-base");
@@ -78,11 +97,16 @@ public final class ProgressService {
     }
 
     /**
-     * Lance l'écriture régulière des gains.
+     * Lit les premiers joueurs connus et lance l'écriture régulière des gains.
      *
      * @param flushTicks intervalle entre deux écritures, en ticks
      */
     public void start(long flushTicks) {
+        try {
+            firsts.putAll(store.loadFirsts());
+        } catch (SQLException e) {
+            plugin.getLogger().warning("Premiers joueurs des progrès non lus, leurs noms ne s'affichent pas : " + e.getMessage());
+        }
         long period = flushTicks * 50L;
         db.scheduleWithFixedDelay(this::flushPending, period, period, TimeUnit.MILLISECONDS);
     }
@@ -97,10 +121,29 @@ public final class ProgressService {
     }
 
     /** Compteur réel du joueur pour ce progrès (0 tant que sa progression n'est pas lue). */
-    public int progression(UUID uuid, String advancementId) {
+    public int progression(UUID uuid, ConfiguredAdvancement conf) {
         PlayerProgress data = players.get(uuid);
         Counters counters = data == null ? null : data.counters();
-        return counters == null ? 0 : counters.get(advancementId);
+        return counters == null ? 0 : counters.get(conf.getCounter().id());
+    }
+
+    /**
+     * Compte à montrer au joueur. Un progrès terminé dont la fin n'est pas encore traitée garde une unité de moins : c'est
+     * son toast, au même tick ou au suivant, qui le fait passer à « terminé ».
+     */
+    public int shownCount(PlayerProgress data, ConfiguredAdvancement conf) {
+        int count = data.counters().get(conf.getCounter().id());
+        return count >= conf.getAmount() && !data.rewarded().contains(conf.getFullId()) ? conf.getAmount() - 1 : count;
+    }
+
+    public Readings readings() {
+        return readings;
+    }
+
+    /** Le premier joueur à montrer pour ce progrès, ou null quand il n'y en a pas ou que l'on ne sait pas qui c'est. */
+    public First shownFirst(ConfiguredAdvancement conf) {
+        First first = conf.keepsFirst() ? firsts.get(conf.getFullId()) : null;
+        return first == null || first.name() == null ? null : first;
     }
 
     /** Copie des compteurs d'un joueur en mémoire, ou null si ses données ne sont pas encore lues. */
@@ -165,7 +208,7 @@ public final class ProgressService {
         }
     }
 
-    /** Progression lue en base (fil principal) : mise en mémoire, récompenses oubliées données, onglets envoyés. */
+    /** Progression lue en base (fil principal) : mise en mémoire, puis onglets envoyés une fois le délai d'arrivée écoulé. */
     private void applyLoaded(PlayerProgress data, Loaded loaded) {
         if (players.get(data.uuid()) != data) {
             return; // parti, ou revenu entre-temps avec un autre état
@@ -174,46 +217,61 @@ public final class ProgressService {
         if (player == null) {
             return;
         }
-        Counters counters = Counters.of(loaded.progress());
-        data.setCounters(counters);
-        // un progrès terminé sans ligne de récompense (arrêt brutal entre l'écriture et la réservation, quantité baissée
-        // dans l'arbre, paiement qui n'a pas pu se faire) est récompensé maintenant, sans toast
-        for (ConfiguredAdvancement conf : trees.current().configured().values()) {
-            if (counters.get(conf.getFullId()) >= conf.getAmount() && !loaded.rewarded().contains(conf.getFullId())) {
-                claimReward(data.uuid(), conf, data.name());
-            }
-        }
+        data.rewarded().addAll(loaded.rewarded());
+        data.setCounters(Counters.of(loaded.progress()));
         viewers.joined(player, data);
     }
 
     /**
-     * Après un rechargement des arbres : les progrès que la nouvelle quantité termine pour ce joueur, sans qu'ils l'aient
-     * été avec l'ancienne, sont récompensés (sans toast). Fil principal.
+     * Juste avant d'envoyer ses onglets à un joueur, à son arrivée ou après un rechargement des arbres (fil principal) : ses
+     * totaux et ses placeholders sont relevés, puis tout progrès terminé sans ligne de récompense est récompensé, sans
+     * toast : palier ou progrès ajouté que le joueur avait déjà atteint, quantité baissée dans l'arbre, arrêt brutal entre
+     * l'écriture et la réservation, paiement qui n'a pas pu se faire.
      */
-    public void catchUpRewards(PlayerProgress data, Trees before) {
+    public void arrive(Player player, PlayerProgress data) {
+        Trees now = trees.current();
+        for (Counter counter : now.tiered()) {
+            resume(player, data, counter, true);
+        }
+        readings.readNow(player, data, now, null, true);
         Counters counters = data.counters();
-        if (counters == null) {
+        List<ConfiguredAdvancement> owed = new ArrayList<>();
+        for (ConfiguredAdvancement conf : now.configured().values()) {
+            if (done(counters, conf) && !data.rewarded().contains(conf.getFullId())) {
+                owed.add(conf);
+            }
+        }
+        reward(player, data, owed, false);
+    }
+
+    /**
+     * Paliers qui partagent un compteur : une fois le premier terminé, le compteur vaut au moins le total des statistiques
+     * du jeu. Il s'arrêtait à la quantité du premier palier avant que les suivants existent, et ne comptait pas avant que
+     * son parent soit terminé.
+     */
+    public void resume(Player player, PlayerProgress data, Counter counter, boolean quiet) {
+        int known = data.counters().get(counter.id());
+        if (known < counter.tiers()[0].getAmount() || known >= counter.cap()) {
             return;
         }
-        for (ConfiguredAdvancement conf : newlyCompleted(counters, before, trees.current())) {
-            claimReward(data.uuid(), conf, data.name());
+        int total = GameTotals.of(player, counter.first());
+        if (total > known) {
+            raise(data, counter, total - known, quiet);
         }
     }
 
-    /** Progrès terminés par ce compteur avec les arbres actuels et qui ne l'étaient pas avec les précédents. */
-    static List<ConfiguredAdvancement> newlyCompleted(Counters counters, Trees before, Trees now) {
-        List<ConfiguredAdvancement> found = new ArrayList<>();
-        for (ConfiguredAdvancement conf : now.configured().values()) {
-            int value = counters.get(conf.getFullId());
-            if (value < conf.getAmount()) {
-                continue;
-            }
-            ConfiguredAdvancement old = before.configured().get(conf.getFullId());
-            if (old == null || value < old.getAmount()) {
-                found.add(conf);
-            }
+    private static boolean done(Counters counters, ConfiguredAdvancement conf) {
+        return counters.get(conf.getCounter().id()) >= conf.getAmount();
+    }
+
+    /** Vrai si ce compteur peut avancer : le progrès parent du premier palier est terminé, ou il n'en a pas. */
+    boolean open(Counters counters, Counter counter) {
+        String parentId = counter.first().getParentFullId();
+        if (parentId == null) {
+            return true;
         }
-        return found;
+        ConfiguredAdvancement parent = trees.getConfigured(parentId);
+        return parent != null && done(counters, parent);
     }
 
     /**
@@ -252,8 +310,8 @@ public final class ProgressService {
     /**
      * Ajoute {@code amount} au compteur du joueur pour ce progrès, sans dépasser la quantité ni descendre sous 0. Appelé
      * depuis n'importe quel fil (les événements de jeu arrivent des fils des régions) : ne fait que compter, noter le
-     * gain et prévenir l'affichage ; rien n'attend. Rien ne compte tant que le progrès parent n'est pas terminé ni tant
-     * que la progression du joueur n'est pas lue.
+     * gain et prévenir l'affichage d'un progrès terminé ; rien n'attend et rien ne part au client. Rien ne compte tant que
+     * le progrès parent n'est pas terminé ni tant que la progression du joueur n'est pas lue.
      */
     public void gain(Player player, ConfiguredAdvancement conf, int amount) {
         PlayerProgress data = players.get(player.getUniqueId());
@@ -261,28 +319,41 @@ public final class ProgressService {
         if (counters == null) {
             return;
         }
-        String id = conf.getFullId();
-        int max = conf.getAmount();
-        if (counters.get(id) >= max) {
+        Counter counter = conf.getCounter();
+        int known = counters.get(counter.id());
+        if (known >= counter.cap() || !open(counters, counter)) {
             return; // Déjà complété : le cas courant d'un grand compteur terminé
         }
-        String parentId = conf.getParentFullId();
-        if (parentId != null) {
-            ConfiguredAdvancement parent = trees.getConfigured(parentId);
-            if (parent == null || counters.get(parentId) < parent.getAmount()) {
-                return;
+        raise(data, counter, amount < 0 ? Math.max(amount, reached(counter, known) - known) : amount, false);
+    }
+
+    /** Quantité du dernier palier terminé : un retrait par commande ne défait jamais un progrès obtenu. */
+    private static int reached(Counter counter, int value) {
+        int reached = 0;
+        for (ConfiguredAdvancement tier : counter.tiers()) {
+            if (value >= tier.getAmount()) {
+                reached = tier.getAmount();
             }
         }
-        long change = data.count(id, amount, max);
+        return reached;
+    }
+
+    /**
+     * Ajoute {@code amount} à un compteur et prévient l'affichage de chaque palier que cet ajout termine. N'importe quel fil.
+     *
+     * @param quiet vrai avant le premier envoi des onglets : les progrès terminés sont alors récompensés ensemble
+     */
+    void raise(PlayerProgress data, Counter counter, int amount, boolean quiet) {
+        long change = data.count(counter.id(), amount, counter.cap());
         int before = Counters.before(change);
         int after = Counters.after(change);
-        if (after == before) {
+        if (quiet || after <= before) {
             return;
         }
-        if (after >= max) {
-            viewers.completed(data, conf);
-        } else {
-            viewers.progressed(data, id);
+        for (ConfiguredAdvancement tier : counter.tiers()) {
+            if (before < tier.getAmount() && after >= tier.getAmount()) {
+                viewers.completed(data, tier);
+            }
         }
     }
 
@@ -341,11 +412,11 @@ public final class ProgressService {
         // paiements remis au fil principal mais jamais joués : la réservation est reprise
         for (Payout payout : handedOver.values()) {
             try {
-                store.deleteReward(payout.uuid(), payout.advancement());
+                store.deleteReward(payout.uuid(), payout.conf().getFullId());
             } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "Récompense " + payout.advancement() + " de " + payout.uuid()
+                plugin.getLogger().log(Level.SEVERE, "Récompense " + payout.conf().getFullId() + " de " + payout.uuid()
                     + " non donnée et sa réservation non reprise : DELETE FROM " + ProgressStore.REWARDS
-                    + " WHERE uuid = '" + payout.uuid() + "' AND advancement = '" + payout.advancement() + "'", e);
+                    + " WHERE uuid = '" + payout.uuid() + "' AND advancement = '" + payout.conf().getFullId() + "'", e);
             }
         }
         handedOver.clear();
@@ -354,41 +425,105 @@ public final class ProgressService {
     // ------------------------------------------------------------------ récompenses
 
     /**
-     * Réserve la récompense du progrès pour le joueur, puis la donne sur le fil principal si ce serveur est le premier
-     * à la réserver. Une base injoignable après plusieurs essais ne donne rien : jamais deux fois.
+     * Récompense les progrès qu'un joueur vient de terminer (fil principal) : chacun est réservé en base, puis payé sur le
+     * fil principal si ce serveur est le premier à le réserver. Une base injoignable après plusieurs essais ne donne rien :
+     * jamais deux fois.
+     *
+     * @param live vrai s'il les termine maintenant ; faux s'il les avait déjà atteints avant que le plugin le voie : on ne
+     *             sait alors pas qui était le premier du serveur
      */
-    public void claimReward(UUID uuid, ConfiguredAdvancement conf, String name) {
-        io(() -> claim(uuid, conf, name, 1));
-    }
-
-    private void claim(UUID uuid, ConfiguredAdvancement conf, String name, int attempt) {
-        try {
-            if (!store.claimReward(uuid, conf.getFullId(), System.currentTimeMillis())) {
-                return;
-            }
-        } catch (SQLException e) {
-            if (attempt < ATTEMPTS) {
-                later(() -> claim(uuid, conf, name, attempt + 1));
-            } else {
-                plugin.getLogger().log(Level.SEVERE, "Récompense du progrès " + conf.getFullId() + " non donnée à " + name + " : base injoignable", e);
-            }
+    public void reward(Player player, PlayerProgress data, List<ConfiguredAdvancement> confs, boolean live) {
+        if (confs.isEmpty()) {
             return;
         }
-        // la ligne existe : si le paiement ne peut pas être planifié (plugin arrêté), elle est reprise
-        long key = payoutIds.incrementAndGet();
-        handedOver.put(key, new Payout(uuid, conf.getFullId()));
+        confs.forEach(conf -> data.rewarded().add(conf.getFullId()));
+        Batch batch = new Batch(data.uuid(), data.name(), List.copyOf(confs), live, player != null && !player.hasPermission(NEVER_FIRST));
+        io(() -> claim(batch, 1));
+    }
+
+    private void claim(Batch batch, int attempt) {
+        Map<Long, Payout> won = new LinkedHashMap<>();
+        List<ConfiguredAdvancement> confs = batch.confs();
+        for (int i = 0; i < confs.size(); i++) {
+            ConfiguredAdvancement conf = confs.get(i);
+            try {
+                if (store.claimReward(batch.uuid(), conf.getFullId(), System.currentTimeMillis())) {
+                    won.put(payoutIds.incrementAndGet(), new Payout(batch.uuid(), batch.name(), conf, claimFirst(batch, conf)));
+                }
+            } catch (SQLException e) {
+                Batch rest = new Batch(batch.uuid(), batch.name(), confs.subList(i, confs.size()), batch.live(), batch.canBeLead());
+                if (attempt < ATTEMPTS) {
+                    later(() -> claim(rest, attempt + 1));
+                } else {
+                    plugin.getLogger().log(Level.SEVERE, "Récompense de " + rest.confs().stream().map(ConfiguredAdvancement::getFullId).toList()
+                        + " non donnée à " + batch.name() + " : base injoignable", e);
+                }
+                break;
+            }
+        }
+        if (won.isEmpty()) {
+            return;
+        }
+        // les lignes existent : si le paiement ne peut pas être planifié (plugin arrêté), elles sont reprises
+        handedOver.putAll(won);
         boolean scheduled = false;
         if (plugin.isEnabled()) {
             try {
-                plugin.getServer().getScheduler().runTask(plugin, () -> pay(key, uuid, name, conf));
+                plugin.getServer().getScheduler().runTask(plugin, () -> payAll(won));
                 scheduled = true;
             } catch (IllegalPluginAccessException stopping) {
                 // plugin en cours d'arrêt
             }
         }
-        if (!scheduled && handedOver.remove(key) != null) {
-            release(uuid, conf.getFullId(), 1);
+        if (!scheduled) {
+            won.forEach((key, payout) -> {
+                if (handedOver.remove(key) != null) {
+                    release(payout.uuid(), payout.conf().getFullId(), 1);
+                }
+            });
         }
+    }
+
+    /**
+     * Note le premier joueur du serveur pour ce progrès. La place est prise sans nom par un joueur qui l'avait déjà atteint
+     * (on ne sait pas quand) et pour un progrès « premier: false » : le remettre à vrai plus tard ne donne pas la place à
+     * quelqu'un d'autre. Le staff ne la prend jamais.
+     *
+     * @return vrai si ce joueur est le premier
+     */
+    private boolean claimFirst(Batch batch, ConfiguredAdvancement conf) {
+        String id = conf.getFullId();
+        if (!batch.canBeLead() || firsts.containsKey(id)) {
+            return false;
+        }
+        boolean named = batch.live() && conf.keepsFirst();
+        First first = named ? new First(batch.name(), System.currentTimeMillis()) : First.UNKNOWN;
+        try {
+            if (store.claimFirst(id, named ? batch.uuid() : null, first.name(), first.at())) {
+                firsts.put(id, first);
+                return named;
+            }
+            firsts.putAll(store.loadFirsts()); // déjà noté : par un autre serveur, ou la lecture du démarrage a manqué
+        } catch (SQLException e) {
+            plugin.getLogger().warning("Premier joueur de " + id + " non noté : " + e.getMessage());
+        }
+        return false;
+    }
+
+    /** Retire le nom du premier joueur d'un progrès (commande du staff). Faux quand aucun nom n'est affiché. */
+    public boolean clearFirst(ConfiguredAdvancement conf) {
+        if (shownFirst(conf) == null) {
+            return false;
+        }
+        firsts.put(conf.getFullId(), First.UNKNOWN);
+        io(() -> {
+            try {
+                store.clearFirst(conf.getFullId());
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.WARNING, "Nom du premier joueur de " + conf.getFullId() + " non retiré de la base, il reviendra au redémarrage", e);
+            }
+        });
+        return true;
     }
 
     /** Reprend la réservation d'une récompense non donnée : elle sera redonnée à la prochaine arrivée du joueur. */
@@ -405,34 +540,81 @@ public final class ProgressService {
         }
     }
 
+    /** À partir de combien de progrès terminés d'un coup une seule ligne remplace leurs messages et leurs toasts. */
+    public int groupFrom() {
+        return Math.max(2, plugin.getConfig().getInt("recompenses.grouper-des", 3));
+    }
+
     /**
-     * Récompense d'un progrès terminé, sur le fil principal. Une commande qui échoue ou vide n'empêche pas les
-     * suivantes ni les messages. Un joueur qui n'est plus sur ce serveur ne reçoit rien : la réservation est reprise et
-     * sa prochaine arrivée, ici ou ailleurs, donne la récompense.
+     * Paiement des récompenses réservées, sur le fil principal. Un groupe donne les siennes l'une après l'autre, sans leurs
+     * sons ni leurs messages : le joueur lit une ligne et entend un son.
      */
-    private void pay(long key, UUID uuid, String name, ConfiguredAdvancement conf) {
+    private void payAll(Map<Long, Payout> payouts) {
+        Payout any = payouts.values().iterator().next();
+        Player player = Bukkit.getPlayer(any.uuid());
+        // un joueur déjà reparti : chaque réservation est reprise par pay()
+        if (player == null || payouts.size() < groupFrom()) {
+            payouts.forEach((key, payout) -> pay(key, payout, false));
+            return;
+        }
+        long interval = Math.max(1, plugin.getConfig().getLong("recompenses.intervalle-ticks", 10));
+        long delay = 0;
+        for (Map.Entry<Long, Payout> entry : payouts.entrySet()) {
+            if (commands(entry.getValue().conf(), true).isEmpty()) {
+                handedOver.remove(entry.getKey()); // rien d'autre à donner que son message
+                continue;
+            }
+            delay += interval;
+            plugin.getServer().getScheduler().runTaskLater(plugin, () -> pay(entry.getKey(), entry.getValue(), true), delay);
+        }
+        for (String cmd : plugin.getConfig().getStringList("recompenses.commandes-groupe")) {
+            run(cmd, any.name(), "un groupe de progrès");
+        }
+        player.sendMessage(plugin.getMessages().get("groupe", "%nombre%", String.valueOf(payouts.size())));
+    }
+
+    /**
+     * Récompense d'un progrès terminé. Une commande qui échoue ou vide n'empêche pas les suivantes ni les messages. Un
+     * joueur qui n'est plus sur ce serveur ne reçoit rien : la réservation est reprise et sa prochaine arrivée, ici ou
+     * ailleurs, donne la récompense.
+     */
+    private void pay(long key, Payout payout, boolean grouped) {
         if (handedOver.remove(key) == null) {
             return; // arrêt : la réservation a déjà été reprise
         }
-        Player player = Bukkit.getPlayer(uuid);
+        ConfiguredAdvancement conf = payout.conf();
+        Player player = Bukkit.getPlayer(payout.uuid());
         if (player == null) {
-            io(() -> release(uuid, conf.getFullId(), 1));
+            io(() -> release(payout.uuid(), conf.getFullId(), 1));
             return;
         }
-        for (String cmd : conf.getRewardCommands()) {
-            if (cmd == null || cmd.isBlank()) {
-                continue;
-            }
-            try {
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("%player%", name));
-            } catch (RuntimeException e) {
-                plugin.getLogger().log(Level.WARNING, "Commande de récompense « " + cmd + " » de " + conf.getFullId() + " en échec pour " + name, e);
-            }
+        commands(conf, grouped).forEach(cmd -> run(cmd, payout.name(), conf.getFullId()));
+        if (grouped) {
+            return;
         }
         for (String msg : conf.getRewardMessages()) {
             if (msg != null && !msg.isEmpty()) {
-                player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(msg.replace("%player%", name)));
+                player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(msg.replace("%player%", payout.name())));
             }
+        }
+        if (payout.first()) {
+            player.sendMessage(plugin.getMessages().get("premier-du-serveur"));
+        }
+    }
+
+    /** Commandes de récompense d'un progrès ; dans un groupe, sans celles de {@code recompenses.commandes-sautees} (les sons). */
+    private List<String> commands(ConfiguredAdvancement conf, boolean grouped) {
+        List<String> skipped = grouped ? plugin.getConfig().getStringList("recompenses.commandes-sautees") : List.of();
+        return conf.getRewardCommands().stream()
+            .filter(cmd -> cmd != null && !cmd.isBlank() && !skipped.contains(cmd.trim().split("\\s+", 2)[0]))
+            .toList();
+    }
+
+    private void run(String cmd, String name, String source) {
+        try {
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("%player%", name));
+        } catch (RuntimeException e) {
+            plugin.getLogger().log(Level.WARNING, "Commande de récompense « " + cmd + " » de " + source + " en échec pour " + name, e);
         }
     }
 

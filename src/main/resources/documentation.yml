@@ -6,7 +6,8 @@
 # Chaque fichier .yml placé dans le dossier /plugins/SHProgress/trees/ est un arbre
 # de progrès indépendant, qui apparaît comme un nouvel onglet dans le menu des progrès (Touche L).
 #
-# Copiez et adaptez ce fichier pour créer vos propres arbres de progrès.
+# Copiez et adaptez ce fichier pour créer vos propres arbres de progrès. Le plugin réécrit l'original à chaque
+# démarrage : ne modifiez que votre copie, dans le dossier trees/.
 #
 # ==================================================================================== #
 
@@ -48,6 +49,15 @@ options:
   # Exemple (onglet réservé aux nouveaux joueurs) : "%shguide_nouveau% == oui"
   # afficher-si: "%shguide_nouveau% == oui"
 
+  # ordre: (Optionnel) Place de l'onglet, du plus petit au plus grand (0 par défaut). À égalité, l'ordre des noms de
+  # fichiers décide.
+  # ordre: 1
+
+  # premier: (Optionnel, true par défaut) false : le nom du premier joueur du serveur n'est ni noté ni affiché pour les
+  # progrès de cet onglet. À mettre quand des joueurs avaient déjà fait ces étapes avant que l'onglet existe : personne ne
+  # sait alors qui était le premier. Se règle aussi progrès par progrès.
+  # premier: false
+
 
 # ------------------------------------------------------------------------------------ #
 # SECTION 'advancements' : Contient tous les progrès de cet arbre.
@@ -64,20 +74,30 @@ advancements:
     #   - CraftItem: Fabriquer un objet.
     #   - killentity: Tuer une entité (une pile WildStacker tuée d'un coup compte chacune de ses créatures).
     #   - consume: Manger ou boire un objet.
+    #   - placeholder: Lit un ou plusieurs placeholders de PlaceholderAPI (niveau d'île, niveau de métier, ventes...).
+    #   - zone: Le joueur est dans un endroit précis d'un monde.
     #   - impossible: Ne peut être progressé que par une commande admin.
     type: BlockBreak
 
     # value: La cible de l'action.
     # Pour BlockBreak/BlockPlace/CraftItem/consume : un nom de Material (ex: DIRT).
     # Pour killentity : un nom d'EntityType (ex: ZOMBIE). Le mot-clé 'any' fonctionne aussi.
+    # Pour 'placeholder' : un ou plusieurs placeholders, séparés par une virgule. Voir l'exemple 'ile_niveau_100' plus bas.
+    # Pour 'zone' : un monde et des coordonnées. Voir l'exemple 'le_phare' plus bas.
     # Pour 'impossible' : la valeur est ignorée (vous pouvez mettre 'none').
     # Vous pouvez lister plusieurs valeurs en les séparant par une virgule (ex: "WHEAT,CARROTS").
     value: OAK_LOG
 
-    # amount: Le nombre de fois que l'action doit être répétée. Le client voit au plus 'affichage.plafond-criteres'
-    # (config.yml) cases par progrès : pour une quantité plus grande, la barre est proportionnelle (750 sur 1500
-    # s'affiche 50/100). Le compteur, le texte « description » et la fin du progrès restent à la quantité écrite ici.
+    # amount: Le nombre de fois que l'action doit être répétée. À partir de 2, le plugin écrit le vrai compte du joueur
+    # sous la description (« 750 / 1 500 »), mis à jour quand il ouvre l'écran des progrès. La petite barre du jeu a au
+    # plus 'affichage.plafond-criteres' (config.yml) cases : pour une quantité plus grande, elle est proportionnelle (750
+    # sur 1 500 s'affiche 5/10). Le compteur et la fin du progrès restent à la quantité écrite ici.
     amount: 1
+
+    # premier: (Optionnel, true par défaut) Le premier joueur du serveur à terminer ce progrès est noté et son pseudo est
+    # écrit sous la description, pour toujours. false : jamais, pour ce progrès. Les joueurs qui ont la permission
+    # shprogress.bypass.premier (le staff) ne prennent jamais cette place.
+    # premier: false
 
     # requirements: (Optionnel) Définit les progrès parents.
     # Ce progrès ne sera visible qu'une fois son parent complété.
@@ -107,8 +127,9 @@ advancements:
       # description: Le texte affiché au survol du progrès.
       description: "Coupez votre premier arbre."
 
-      # x et y: Coordonnées dans l'interface.
+      # x et y: (Optionnel) Coordonnées dans l'interface.
       # x est horizontal (gauche à droite), y est vertical (haut en bas).
+      # Sans x ni y, le plugin place le progrès seul : une colonne par étape, une ligne par branche, sans croisement.
       x: 0
       y: 0
 
@@ -164,3 +185,83 @@ advancements:
       y: 1 # Un peu plus bas pour faire joli.
       minecraft-gui-frame: GOAL
       minecraft-toast: true
+
+  # --- Paliers : plusieurs quantités du même compteur ---
+  zombies:
+    type: killentity
+    value: ZOMBIE
+    amount: 5000
+    display:
+      name: "Tueur de zombies I"
+      item: ROTTEN_FLESH
+      description: "Tuez 5 000 zombies"
+      minecraft-gui-frame: GOAL
+
+  zombies_2:
+    # compteur: L'identifiant du premier palier, dans ce fichier. Ce progrès lit le même compteur : les zombies sont
+    # comptés une seule fois, et 'type' et 'value' sont ceux du premier palier. Une fois le premier palier fini, le
+    # compteur part du total des statistiques du jeu : un joueur qui a déjà tué 20 000 zombies n'en a plus que 30 000 à
+    # tuer. S'il a déjà dépassé un palier ajouté après coup, il le reçoit à sa prochaine connexion, sans toast.
+    compteur: zombies
+    amount: 50000
+    requirements:
+      parent:
+        type: advancement
+        value: exemple.zombies
+    display:
+      name: "Tueur de zombies II"
+      item: ZOMBIE_HEAD
+      description: "Tuez 50 000 zombies"
+      minecraft-gui-frame: GOAL
+
+  # --- Progrès de type 'placeholder' ---
+  # Le nombre du placeholder est le compte du joueur : le progrès se termine quand il atteint 'amount'. Il est lu à
+  # l'arrivée du joueur, quand il ouvre l'onglet, puis toutes les 'releves.secondes' (config.yml). Le compte garde la
+  # plus grande valeur vue : il ne redescend jamais. Un placeholder absent ou qui n'est pas un nombre ne compte pas.
+  ile_niveau_100:
+    type: placeholder
+    value: "%superior_island_level_int%"
+    amount: 100
+    # releve-secondes: (Optionnel) Secondes entre deux lectures pour ce progrès, à la place de 'releves.secondes'.
+    # releve-secondes: 10
+    display:
+      name: "Une île qui grandit"
+      item: GRASS_BLOCK
+      description: "Montez votre île au niveau 100"
+
+  trois_metiers:
+    type: placeholder
+    # Avec plusieurs placeholders, leurs valeurs s'additionnent, sauf avec l'une de ces options :
+    #   calcul: max      le compte est la plus grande des valeurs
+    #   au-moins: 10     le compte est le nombre de placeholders qui valent 10 ou plus
+    #   egal: "oui"      le compte est le nombre de placeholders qui affichent ce texte (casse ignorée)
+    value: "%shjobs_player_level_mineur%,%shjobs_player_level_pecheur%,%shjobs_player_level_artisan%"
+    au-moins: 10
+    amount: 3
+    display:
+      name: "Trois métiers"
+      item: IRON_PICKAXE
+      description: "Montez trois métiers au niveau 10"
+
+  # --- Progrès de type 'zone' ---
+  # Le joueur est regardé chaque seconde : le compte est le nombre de secondes passées dans la zone.
+  le_phare:
+    type: zone
+    # value: Le monde, puis les deux coins d'une boîte (numéros de blocs, compris dans la zone) :
+    #   "monde x1 y1 z1 x2 y2 z2"
+    # ou le centre et le rayon d'une boule :
+    #   "monde x y z rayon"
+    value: "spawn 10 64 -5 14 70 -1"
+    # si: (Optionnel) Condition de plus, "A == B" ou "A != B", placeholders compris. Ici, il faut être accroupi.
+    # si: "%player_is_sneaking% == yes"
+    amount: 1
+    # secret: (Optionnel) true : le progrès s'affiche « ??? » avec une icône de livre (config.yml, affichage.icone-secret)
+    # tant que le joueur ne l'a pas réussi. Son titre, sa description, son icône et son identifiant ne sont pas envoyés à
+    # son client : personne ne peut les lire avant. Le toast et la suite montrent le vrai progrès.
+    secret: true
+    display:
+      name: "Le gardien du phare"
+      item: LANTERN
+      description: "Montez en haut du phare du spawn"
+      # indice: (Optionnel) Ce que lit le joueur sous « ??? ». Sans indice : 'onglet.secret-sans-indice' de messages.yml.
+      indice: "La nuit, quelque chose brille au bord de l'eau."

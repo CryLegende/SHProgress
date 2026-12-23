@@ -19,6 +19,10 @@
 #   %amount%       Quantité nécessaire pour terminer le progrès.
 #   %keys%         Options modifiées qui demandent un redémarrage (reload-restart).
 #   %error%        Cause de l'erreur de lecture (reload-error).
+#   %nombre%       Progrès terminés d'un coup (groupe).
+#   %compte%       Compte du joueur (onglet.compte).
+#   %joueur%       Premier joueur du serveur (onglet.premier, onglet.premier-sans-date).
+#   %date%         Jour où il a terminé le progrès (onglet.premier).
 #
 # ======================================================================== #
 
@@ -39,6 +43,30 @@ invalid-amount: "La quantité doit être un &cnombre entier&7."
 progress-gained: "&a+%gained% &7pour &e%player% &7sur &e%advancement% &7(%progress%/%amount%)."
 progress-already-done: "&eDéjà terminé &7pour &e%player% &7sur &e%advancement% &7(%progress%/%amount%)."
 progress-locked: "&6Verrouillé &7(progrès parent non terminé) pour &e%player% &7sur &e%advancement% &7(%progress%/%amount%)."
+
+# Plusieurs progrès terminés d'un coup (config.yml, recompenses.grouper-des) : cette ligne remplace leurs messages
+groupe: "&d%nombre% progrès &7de plus sont validés. Appuyez sur &dL &7pour les voir."
+# Au joueur qui vient de terminer un progrès avant tous les autres, après le message du progrès
+premier-du-serveur: "Vous êtes le &dpremier joueur du serveur &7à le réussir, votre pseudo y reste écrit !"
+
+# Lignes que le plugin écrit lui-même dans l'onglet des progrès (touche L), sous la description. Une ligne vide
+# ("") n'est pas affichée. Se relisent avec /shprogress reload.
+onglet:
+  # Compte du joueur, pour un progrès qui demande plus d'une unité
+  compte: "&f%compte% &7/ %total%"
+  # Premier joueur du serveur à avoir terminé le progrès, et sans la date quand elle n'est pas connue
+  premier: "&7Premier : &e%joueur%&7, le %date%"
+  premier-sans-date: "&7Premier : &e%joueur%"
+  # Écriture de la date : dd = jour, MM = mois, yyyy = année
+  date: "dd/MM/yyyy"
+  # Progrès secret pas encore réussi : son titre, et sa description quand l'arbre ne donne pas d'indice
+  secret-titre: "&c???"
+  secret-sans-indice: "&7Un secret du serveur, à vous de le trouver."
+
+# Nom du premier joueur retiré (/shprogress clearfirst)
+clearfirst-usage: "Utilisation : &e/shprogress clearfirst <arbre/id_progrès>"
+clearfirst-done: "Le nom du premier joueur de &e%advancement% &7est &aretiré&7."
+clearfirst-none: "Aucun premier joueur n'est affiché pour &e%advancement%&7."
 
 # Progression d'un joueur (/shprogress info)
 info-usage: "Utilisation : &e/shprogress info <joueur>"

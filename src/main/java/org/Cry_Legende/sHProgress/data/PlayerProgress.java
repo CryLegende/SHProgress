@@ -5,6 +5,7 @@ import org.Cry_Legende.sHProgress.tab.Viewer;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -63,6 +64,8 @@ public final class PlayerProgress {
     private final long joinedAt = System.nanoTime();
     private final Gains gains = new Gains();
     private final Viewer viewer = new Viewer();
+    /** Progrès dont la récompense est déjà donnée ou en route. */
+    private final Set<String> rewarded = ConcurrentHashMap.newKeySet();
     private volatile Counters counters;
 
     PlayerProgress(UUID uuid, String name) {
@@ -114,6 +117,10 @@ public final class PlayerProgress {
 
     void setCounters(Counters loaded) {
         this.counters = loaded;
+    }
+
+    Set<String> rewarded() {
+        return rewarded;
     }
 
     Gains gains() {

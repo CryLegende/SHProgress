@@ -98,11 +98,11 @@ class TreeLoaderTest {
 
     private Trees load(String file, String content, int cap) throws IOException {
         Files.writeString(folder.resolve(file), content, StandardCharsets.UTF_8);
-        return loader.load(folder.toFile(), cap);
+        return loader.load(folder.toFile(), cap, PacketEnv.TEXTS);
     }
 
     private static Advancement advancement(Trees.Node node) {
-        return node.holder().getAdvancement();
+        return node.holder(0, null).getAdvancement();
     }
 
     @Test
@@ -166,13 +166,13 @@ class TreeLoaderTest {
         Trees trees = load("mon_arbre.yml", TREE, 100);
         AdvancementDisplay challenge = advancement(trees.nodes().get("mon_arbre/premier")).getDisplay();
         assertEquals(AdvancementType.CHALLENGE, challenge.getType());
-        assertEquals(expected("§5§7Faire\n§5§7beaucoup"), challenge.getDescription());
+        assertEquals(expected("§5§7Faire\n§5§7beaucoup\n§5§f0 §7/ 5\u00a0000"), challenge.getDescription());
         assertFalse(challenge.isShowToast());
         assertEquals("§aPremier", plain(challenge.getTitle()));
         AdvancementDisplay task = advancement(trees.nodes().get("mon_arbre/second")).getDisplay();
         assertEquals(AdvancementType.TASK, task.getType());
         assertTrue(task.isShowToast());
-        assertEquals(expected("§aTexte brut\n§aDeux"), task.getDescription(), "la couleur du cadre devant chaque ligne");
+        assertEquals(expected("§aTexte brut\n§aDeux\n§a§f0 §7/ 3"), task.getDescription(), "la couleur du cadre devant chaque ligne");
         assertNull(task.getBackground());
         assertEquals(net.kyori.adventure.text.Component.empty(), TreeLoader.description("", "§a"));
     }
@@ -185,11 +185,11 @@ class TreeLoaderTest {
     void positionsAreTheExplicitOnesOrPlacedAutomatically() throws IOException {
         Trees trees = load("mon_arbre.yml", TREE, 100);
         Trees.Node first = trees.nodes().get("mon_arbre/premier");
-        assertEquals(2f, first.holder().getX());
-        assertEquals(3f, first.holder().getY());
+        assertEquals(2f, first.holder(0, null).getX());
+        assertEquals(3f, first.holder(0, null).getY());
         assertEquals(2f, advancement(first).getDisplay().getX());
         Trees.Node second = trees.nodes().get("mon_arbre/second");
-        assertEquals(2f, second.holder().getX(), "profondeur 2 sous le premier");
+        assertEquals(2f, second.holder(0, null).getX(), "profondeur 2 sous le premier");
     }
 
     @Test

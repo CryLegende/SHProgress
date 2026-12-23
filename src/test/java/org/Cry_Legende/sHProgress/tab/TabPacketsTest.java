@@ -3,7 +3,6 @@ package org.Cry_Legende.sHProgress.tab;
 import com.github.retrooper.packetevents.protocol.advancements.AdvancementProgress;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAdvancements;
-import org.Cry_Legende.sHProgress.tree.Trees;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -44,8 +43,8 @@ class TabPacketsTest {
     void updatesCarryTheToastFlagOnlyWhenAsked() {
         ResourceLocation id = new ResourceLocation("shprogress", "t/a");
         Map<ResourceLocation, AdvancementProgress> changed = Map.of(id, TabPackets.progress(5, 5));
-        WrapperPlayServerUpdateAdvancements silent = TabPackets.update(changed, false);
-        WrapperPlayServerUpdateAdvancements toast = TabPackets.update(changed, true);
+        WrapperPlayServerUpdateAdvancements silent = TabPackets.silent(java.util.List.of(), Set.of(), changed);
+        WrapperPlayServerUpdateAdvancements toast = TabPackets.toast(changed);
         assertFalse(silent.isShowAdvancements());
         assertTrue(toast.isShowAdvancements());
         assertFalse(toast.isReset());
@@ -62,12 +61,5 @@ class TabPacketsTest {
         assertFalse(packet.isShowAdvancements());
         assertFalse(packet.isReset());
         assertTrue(packet.getProgress().isEmpty());
-    }
-
-    @Test
-    void emptyTreesGiveAnEmptySilentPacket() {
-        WrapperPlayServerUpdateAdvancements packet = TabPackets.tabs(Trees.EMPTY.tabs().values(), Set.of(), node -> 0);
-        assertTrue(packet.getAddedAdvancements().isEmpty());
-        assertFalse(packet.isShowAdvancements());
     }
 }

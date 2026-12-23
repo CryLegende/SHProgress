@@ -11,11 +11,17 @@ import com.github.retrooper.packetevents.netty.NettyManager;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.wrapper.PacketWrapper;
 import io.github.retrooper.packetevents.impl.netty.NettyManagerImpl;
+import org.Cry_Legende.sHProgress.tree.Texts;
 
 import java.lang.reflect.Proxy;
+import java.time.format.DateTimeFormatter;
 
 /** Environnement de paquets sans serveur : les paquets s'écrivent dans un tampon netty, version du serveur 26.3. */
 public final class PacketEnv {
+
+    /** Textes de l'onglet, comme ceux de messages.yml. */
+    public static final Texts TEXTS = new Texts("&f%compte% &7/ %total%", "&7Premier : &e%joueur%&7, le %date%", "&7Premier : &e%joueur%",
+        DateTimeFormatter.ofPattern("dd/MM/yyyy"), "&c???", "&7Un secret du serveur, à vous de le trouver.", "BOOK");
 
     private static final NettyManager NETTY = new NettyManagerImpl();
     private static boolean installed;

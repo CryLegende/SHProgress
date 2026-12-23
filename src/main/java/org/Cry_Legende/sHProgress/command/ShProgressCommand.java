@@ -8,7 +8,6 @@ import org.Cry_Legende.sHProgress.data.ProgressService;
 import org.Cry_Legende.sHProgress.tab.Viewers;
 import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
 import org.Cry_Legende.sHProgress.tree.TreeManager;
-import org.Cry_Legende.sHProgress.tree.Trees;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
@@ -30,7 +29,7 @@ import java.util.UUID;
 
 public final class ShProgressCommand implements BasicCommand {
 
-    private static final List<String> SUBCOMMANDS = List.of("progress", "reload", "info");
+    private static final List<String> SUBCOMMANDS = List.of("progress", "reload", "info", "clearfirst");
     /** Options lues une seule fois au démarrage : les relire demande un redémarrage. */
     private static final List<String> RESTART_KEYS = List.of("base-de-donnees.url", "base-de-donnees.utilisateur",
         "base-de-donnees.mot-de-passe", "base-de-donnees.delai-ms", "base-de-donnees.sauvegarde-secondes",
@@ -70,6 +69,7 @@ public final class ShProgressCommand implements BasicCommand {
             case "progress" -> handleProgress(sender, args);
             case "reload" -> handleReload(sender);
             case "info" -> handleInfo(sender, args);
+            case "clearfirst" -> handleClearFirst(sender, args);
             default -> send(sender, "unknown-subcommand", "%subcommands%", String.join("|", allowed));
         }
     }
@@ -115,9 +115,8 @@ public final class ShProgressCommand implements BasicCommand {
         FileConfiguration before = plugin.getConfig();
         plugin.applyConfig(loadedConfig);
         plugin.getMessages().apply(loadedMessages);
-        Trees previous = trees.current();
         trees.load();
-        viewers.resyncAll(true, previous);
+        viewers.resyncAll(true);
 
         send(sender, "reloaded", "%trees%", String.valueOf(trees.getTreeCount()),
             "%advancements%", String.valueOf(trees.getConfiguredAdvancements().size()));
@@ -175,7 +174,7 @@ public final class ShProgressCommand implements BasicCommand {
         int total = 0;
         for (ConfiguredAdvancement advancement : trees.getConfiguredAdvancements()) {
             int amount = Math.max(1, advancement.getAmount());
-            int current = stored.getOrDefault(advancement.getFullId(), 0);
+            int current = value(stored, advancement);
             int[] counts = perTree.computeIfAbsent(advancement.getTabId(), key -> new int[2]);
             counts[1]++;
             total++;
@@ -190,12 +189,34 @@ public final class ShProgressCommand implements BasicCommand {
         perTree.forEach((tree, counts) -> send(sender, "info-tree", "%tree%", tree,
             "%done%", String.valueOf(counts[0]), "%total%", String.valueOf(counts[1])));
         inProgress.sort(Comparator.comparingDouble((ConfiguredAdvancement advancement) ->
-            (double) stored.getOrDefault(advancement.getFullId(), 0) / Math.max(1, advancement.getAmount())).reversed());
+            (double) value(stored, advancement) / Math.max(1, advancement.getAmount())).reversed());
         for (ConfiguredAdvancement advancement : inProgress.subList(0, Math.min(3, inProgress.size()))) {
             send(sender, "info-current", "%advancement%", advancement.getFullId(),
-                "%progress%", String.valueOf(stored.getOrDefault(advancement.getFullId(), 0)),
+                "%progress%", String.valueOf(value(stored, advancement)),
                 "%amount%", String.valueOf(advancement.getAmount()));
         }
+    }
+
+    private static int value(Map<String, Integer> stored, ConfiguredAdvancement advancement) {
+        return stored.getOrDefault(advancement.getCounter().id(), 0);
+    }
+
+    /** Retire le nom du premier joueur du serveur d'un progrès (tricheur, pseudo déplacé). La place reste prise. */
+    private void handleClearFirst(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("shprogress.admin.clearfirst")) {
+            send(sender, "no-permission");
+            return;
+        }
+        if (args.length != 2) {
+            send(sender, "clearfirst-usage");
+            return;
+        }
+        ConfiguredAdvancement advancement = trees.findConfigured(args[1]);
+        if (advancement == null) {
+            send(sender, "unknown-advancement", "%advancement%", args[1]);
+            return;
+        }
+        send(sender, progress.clearFirst(advancement) ? "clearfirst-done" : "clearfirst-none", "%advancement%", advancement.getFullId());
     }
 
     private void handleProgress(CommandSender sender, String[] args) {
@@ -230,11 +251,11 @@ public final class ShProgressCommand implements BasicCommand {
             return;
         }
 
-        int before = progress.progression(target.getUniqueId(), advConfig.getFullId());
+        int before = progress.progression(target.getUniqueId(), advConfig);
         // Un onglet caché (options.afficher-si) s'affiche dès que sa condition devient vraie
         viewers.refreshVisibility(target);
         progress.gain(target, advConfig, amount);
-        int after = progress.progression(target.getUniqueId(), advConfig.getFullId());
+        int after = progress.progression(target.getUniqueId(), advConfig);
 
         if (feedback) {
             String key = after > before ? "progress-gained" : after >= advConfig.getAmount() ? "progress-already-done" : "progress-locked";
@@ -264,7 +285,7 @@ public final class ShProgressCommand implements BasicCommand {
             Bukkit.getOnlinePlayers().forEach(p -> names.add(p.getName()));
             return StringUtil.copyPartialMatches(typed, names, new ArrayList<>());
         }
-        if (index == 2 && sub.equals("progress")) {
+        if (index == 2 && sub.equals("progress") || index == 1 && sub.equals("clearfirst")) {
             return StringUtil.copyPartialMatches(typed, trees.getAdvancementIds(), new ArrayList<>());
         }
         return List.of();

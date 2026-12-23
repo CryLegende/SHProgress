@@ -34,6 +34,6 @@ public class PlayerConnectionListener implements Listener {
     // Le serveur vide l'onglet de chaque joueur quand les datapacks se rechargent : il est renvoyé, un joueur par tick
     @EventHandler
     public void onResourcesReloaded(ServerResourcesReloadedEvent event) {
-        viewers.resyncAll(false, null);
+        viewers.resyncAll(false);
     }
 }

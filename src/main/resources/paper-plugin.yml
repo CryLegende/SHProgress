@@ -31,6 +31,7 @@ permissions:
       shprogress.admin.progress: true
       shprogress.admin.reload: true
       shprogress.admin.info: true
+      shprogress.admin.clearfirst: true
   shprogress.admin.progress:
     description: Permet de faire progresser un joueur dans un objectif.
     default: op
@@ -39,4 +40,10 @@ permissions:
     default: op
   shprogress.admin.info:
     description: Permet de consulter la progression d'un joueur.
+    default: op
+  shprogress.admin.clearfirst:
+    description: Permet de retirer le nom du premier joueur du serveur d'un progrès.
+    default: op
+  shprogress.bypass.premier:
+    description: Ce joueur (le staff) n'est jamais noté comme premier du serveur à terminer un progrès.
     default: op

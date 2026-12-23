@@ -9,7 +9,7 @@ package org.Cry_Legende.sHProgress.tree;
 public final class CriteriaCap {
 
     /** Valeur de {@code affichage.plafond-criteres} quand la clé manque. */
-    public static final int DEFAULT = 100;
+    public static final int DEFAULT = 10;
 
     private CriteriaCap() {
     }

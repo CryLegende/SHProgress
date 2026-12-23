@@ -3,6 +3,7 @@ package org.Cry_Legende.sHProgress.tab;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
+import com.github.retrooper.packetevents.protocol.advancements.AdvancementHolder;
 import com.github.retrooper.packetevents.protocol.advancements.AdvancementProgress;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAdvancements;
 import org.Cry_Legende.sHProgress.tree.TreeLoader;
@@ -14,9 +15,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.ToIntFunction;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -48,7 +53,7 @@ class PacketSizeTest {
         PacketEnv.install();
         return new TreeLoader(Logger.getAnonymousLogger(),
             (name, warn) -> ItemStack.builder().type(ItemTypes.getByName("minecraft:" + name.toLowerCase(Locale.ROOT))).amount(1).build())
-            .load(folder.toFile(), 100);
+            .load(folder.toFile(), 100, PacketEnv.TEXTS);
     }
 
     @Test
@@ -56,8 +61,8 @@ class PacketSizeTest {
         Trees trees = tree();
         int criteria = trees.nodes().values().stream().mapToInt(Trees.Node::max).sum();
         assertEquals(1332, criteria);
-        int empty = PacketEnv.size(TabPackets.tabs(trees.tabs().values(), Set.of(), node -> 0));
-        int full = PacketEnv.size(TabPackets.tabs(trees.tabs().values(), Set.of(), Trees.Node::max));
+        int empty = PacketEnv.size(whole(trees, node -> 0));
+        int full = PacketEnv.size(whole(trees, node -> node.conf().getAmount()));
         Trees.Node big = trees.nodes().get("essai/prog_105");
         Trees.Node small = trees.nodes().get("essai/prog_70");
         assertEquals(100, big.max());
@@ -73,7 +78,20 @@ class PacketSizeTest {
 
     private static int update(Trees.Node node, int bar, boolean toast) {
         Map<ResourceLocation, AdvancementProgress> changed = Map.of(node.id(), TabPackets.progress(node.max(), bar));
-        WrapperPlayServerUpdateAdvancements packet = TabPackets.update(changed, toast);
-        return PacketEnv.size(packet);
+        return PacketEnv.size(toast ? TabPackets.toast(changed) : TabPackets.silent(List.of(), Set.of(), changed));
+    }
+
+    /** Tous les progrès, comme à l'arrivée d'un joueur. */
+    private static WrapperPlayServerUpdateAdvancements whole(Trees trees, ToIntFunction<Trees.Node> count) {
+        List<AdvancementHolder> added = new ArrayList<>();
+        Map<ResourceLocation, AdvancementProgress> progress = new HashMap<>();
+        for (Trees.Tab tab : trees.tabs().values()) {
+            for (Trees.Node node : tab.nodes()) {
+                int value = node.isRoot() ? 0 : count.applyAsInt(node);
+                added.add(node.holder(value, null));
+                progress.put(node.id(), TabPackets.progress(node.max(), node.bar(value, trees.cap())));
+            }
+        }
+        return TabPackets.silent(added, Set.of(), progress);
     }
 }

@@ -1,8 +1,10 @@
 package org.Cry_Legende.sHProgress.tree;
 
+import org.Cry_Legende.sHProgress.Messages;
 import org.Cry_Legende.sHProgress.SHProgress;
 
 import java.io.File;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -25,9 +27,22 @@ public final class TreeManager {
     /** Lit les fichiers de trees/ et publie les arbres obtenus. */
     public Trees load() {
         int cap = CriteriaCap.fromConfig(plugin.getConfig().getInt("affichage.plafond-criteres", CriteriaCap.DEFAULT));
-        Trees loaded = new TreeLoader(plugin.getLogger(), icons).load(new File(plugin.getDataFolder(), "trees"), cap);
+        Trees loaded = new TreeLoader(plugin.getLogger(), icons).load(new File(plugin.getDataFolder(), "trees"), cap, texts());
         trees = loaded;
         return loaded;
+    }
+
+    private Texts texts() {
+        Messages messages = plugin.getMessages();
+        DateTimeFormatter date;
+        try {
+            date = DateTimeFormatter.ofPattern(messages.raw("onglet.date"));
+        } catch (IllegalArgumentException e) {
+            plugin.getLogger().warning("messages.yml, onglet.date : format de date illisible, dd/MM/yyyy utilisé (" + e.getMessage() + ").");
+            date = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+        }
+        return new Texts(messages.raw("onglet.compte"), messages.raw("onglet.premier"), messages.raw("onglet.premier-sans-date"), date,
+            messages.raw("onglet.secret-titre"), messages.raw("onglet.secret-sans-indice"), plugin.getConfig().getString("affichage.icone-secret", "BOOK"));
     }
 
     /** Les arbres actuels : un instantané qui ne change plus, à garder le temps d'une opération. */

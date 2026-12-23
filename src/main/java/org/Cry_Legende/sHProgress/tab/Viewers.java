@@ -1,15 +1,17 @@
 package org.Cry_Legende.sHProgress.tab;
 
 import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.event.PacketListenerCommon;
+import com.github.retrooper.packetevents.protocol.advancements.AdvancementHolder;
 import com.github.retrooper.packetevents.protocol.advancements.AdvancementProgress;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAdvancements;
+import org.Cry_Legende.sHProgress.Papi;
 import org.Cry_Legende.sHProgress.SHProgress;
-import org.Cry_Legende.sHProgress.data.Counters;
 import org.Cry_Legende.sHProgress.data.PlayerProgress;
 import org.Cry_Legende.sHProgress.data.ProgressService;
 import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
-import org.Cry_Legende.sHProgress.tree.CriteriaCap;
+import org.Cry_Legende.sHProgress.tree.First;
 import org.Cry_Legende.sHProgress.tree.TreeManager;
 import org.Cry_Legende.sHProgress.tree.Trees;
 import org.bukkit.Bukkit;
@@ -18,23 +20,23 @@ import org.bukkit.entity.Player;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.function.ToIntFunction;
 import java.util.logging.Level;
+import java.util.stream.Collectors;
 
 /**
- * Ce que les clients voient : l'onglet de chaque joueur, ses barres et ses toasts, envoyés par paquets depuis le fil
- * principal. Les fils des régions ne font que noter ({@link #completed}, {@link #progressed}) : une tâche vide la file
- * des progrès terminés à chaque tick (rien à faire quand elle est vide) et un passage groupé envoie les barres en cours
- * toutes les {@code affichage.rafraichissement-secondes}.
+ * Ce que les clients voient : les onglets de chaque joueur, ses comptes, ses barres et ses toasts, envoyés par paquets
+ * depuis le fil principal. Rien ne part pendant qu'un joueur mine ou chasse : ses comptes sont envoyés quand il ouvre un
+ * onglet, et seulement ceux qui ont changé depuis la dernière fois. Un progrès terminé part tout de suite, avec son toast.
+ * Les fils des régions et le fil réseau ne font que noter ({@link #completed}, {@link #opened}) : une tâche vide les deux
+ * files à chaque tick, sans rien faire quand elles sont vides.
  */
 public final class Viewers {
-
-    private static final long DEFAULT_REFRESH_SECONDS = 10L;
 
     private record Completion(PlayerProgress data, ConfiguredAdvancement conf) {
     }
@@ -42,6 +44,8 @@ public final class Viewers {
     private final SHProgress plugin;
     private final TreeManager trees;
     private final ConcurrentLinkedQueue<Completion> completions = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<PlayerProgress> openings = new ConcurrentLinkedQueue<>();
+    private final PacketListenerCommon openedTabs = new OpenedTabs(this);
     private ProgressService service;
 
     public Viewers(SHProgress plugin, TreeManager trees) {
@@ -53,119 +57,193 @@ public final class Viewers {
         this.service = progress;
     }
 
-    /** Lance la tâche des fins de progrès et le passage groupé des barres. */
+    /** Écoute l'ouverture des onglets et lance la tâche qui vide les files. */
     public void start() {
+        PacketEvents.getAPI().getEventManager().registerListener(openedTabs);
         plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 1L, 1L);
-        scheduleFlush();
     }
 
-    // ------------------------------------------------------------------ notes des fils de région
+    // ------------------------------------------------------------------ notes des autres fils
 
     /** Un progrès vient de se terminer (n'importe quel fil) : son toast part au prochain tick. */
     public void completed(PlayerProgress data, ConfiguredAdvancement conf) {
         completions.add(new Completion(data, conf));
     }
 
-    /** Le compteur d'un progrès a bougé (n'importe quel fil) : sa barre part au prochain passage. */
-    public void progressed(PlayerProgress data, String advancementId) {
-        data.viewer().mark(advancementId);
+    /** Un joueur ouvre un onglet (fil réseau) : ses comptes partent au prochain tick, une seule fois par tick. */
+    void opened(UUID uuid, String rootId) {
+        PlayerProgress data = service.get(uuid);
+        if (data != null && data.viewer().opened.getAndSet(rootId) == null) {
+            openings.add(data);
+        }
     }
 
-    // ------------------------------------------------------------------ tâches du fil principal
+    // ------------------------------------------------------------------ tâche du fil principal
 
     private void tick() {
+        PlayerProgress opening;
+        while ((opening = openings.poll()) != null) {
+            try {
+                open(opening, opening.viewer().opened.getAndSet(null));
+            } catch (RuntimeException e) {
+                plugin.getLogger().log(Level.WARNING, "Onglet non mis à jour pour " + opening.name(), e);
+            }
+        }
+        service.readings().tick();
+        completePending();
+    }
+
+    /** Onglet ouvert : ses placeholders sont relevés, puis les textes et les barres qui ont changé partent. */
+    private void open(PlayerProgress data, String rootId) {
+        Viewer viewer = data.viewer();
+        Trees sent = viewer.sent;
+        Player player = Bukkit.getPlayer(data.uuid());
+        Trees.Tab tab = sent == null || rootId == null ? null : sent.byRoot(rootId);
+        if (tab == null || player == null || service.get(data.uuid()) != data || !viewer.shownTabs.contains(tab.id())) {
+            return; // onglet d'un autre plugin, ou pas encore envoyé
+        }
+        service.readings().readNow(player, data, sent, tab.id(), false);
+        // le toast d'un progrès que ce relevé termine part avant que son texte soit remis
+        completePending();
+        refresh(player, data, tab, null, false);
+    }
+
+    private void completePending() {
         if (completions.isEmpty()) {
             return;
         }
+        Map<PlayerProgress, List<ConfiguredAdvancement>> byPlayer = new LinkedHashMap<>();
         Completion completion;
         while ((completion = completions.poll()) != null) {
-            try {
-                complete(completion);
-            } catch (RuntimeException e) {
-                plugin.getLogger().log(Level.WARNING, "Progrès " + completion.conf().getFullId() + " non montré à " + completion.data().name(), e);
-            }
+            byPlayer.computeIfAbsent(completion.data(), data -> new ArrayList<>(2)).add(completion.conf());
         }
+        byPlayer.forEach((data, confs) -> {
+            try {
+                complete(data, confs);
+            } catch (RuntimeException e) {
+                plugin.getLogger().log(Level.WARNING, "Progrès " + confs.stream().map(ConfiguredAdvancement::getFullId).toList()
+                    + " non montrés à " + data.name(), e);
+            }
+        });
     }
 
-    /** Fin d'un progrès : récompense, puis toast et barres en attente dans un seul paquet. */
-    private void complete(Completion completion) {
-        PlayerProgress data = completion.data();
-        ConfiguredAdvancement conf = completion.conf();
-        service.claimReward(data.uuid(), conf, data.name());
+    /** Fin d'un ou plusieurs progrès d'un joueur : récompense, puis toast. */
+    private void complete(PlayerProgress data, List<ConfiguredAdvancement> confs) {
         Player player = Bukkit.getPlayer(data.uuid());
+        service.reward(player, data, confs, true);
+        if (player == null || service.get(data.uuid()) != data) {
+            return;
+        }
         Viewer viewer = data.viewer();
         Trees sent = viewer.sent;
-        if (player == null || sent == null || service.get(data.uuid()) != data) {
-            return;
+        if (sent != null) {
+            Set<Trees.Node> nodes = confs.stream().map(conf -> sent.nodes().get(conf.getFullId()))
+                .filter(node -> node != null && viewer.shownTabs.contains(node.tab())).collect(Collectors.toSet());
+            if (confs.size() >= service.groupFrom()) {
+                // plusieurs d'un coup : ils passent à « terminé » sans toast, une ligne dans le chat les annonce
+                eachTab(sent, nodes, tab -> refresh(player, data, tab, nodes, false));
+            } else if (!nodes.isEmpty()) {
+                toast(player, data, sent, nodes);
+            }
         }
-        Trees.Node node = sent.nodes().get(conf.getFullId());
-        if (node == null || !viewer.shownTabs.contains(node.tab())) {
-            return;
+        // le premier palier terminé, les suivants partent du total des statistiques du jeu
+        for (ConfiguredAdvancement conf : confs) {
+            if (conf.getCounter().tiers().length > 1) {
+                service.resume(player, data, conf.getCounter(), false);
+            }
         }
-        Map<ResourceLocation, AdvancementProgress> changed = new HashMap<>();
-        viewer.shown[node.index()] = node.max();
-        changed.put(node.id(), TabPackets.progress(node.max(), node.max()));
-        // les barres en cours partent avec lui : l'onglet n'est envoyé qu'une fois
-        collectBars(data, sent, changed, node);
-        send(player, TabPackets.update(changed, true));
     }
 
-    private void scheduleFlush() {
-        long seconds = Math.max(1L, plugin.getConfig().getLong("affichage.rafraichissement-secondes", DEFAULT_REFRESH_SECONDS));
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-            try {
-                flushBars();
-            } finally {
-                scheduleFlush();
-            }
-        }, seconds * 20L);
-    }
-
-    /** Passage groupé : les barres en cours de chaque joueur, sans toast. */
-    private void flushBars() {
-        for (PlayerProgress data : service.online()) {
-            Viewer viewer = data.viewer();
-            Trees sent = viewer.sent;
-            if (sent == null || viewer.pending.isEmpty()) {
-                continue;
-            }
-            Player player = Bukkit.getPlayer(data.uuid());
-            if (player == null) {
-                continue;
-            }
-            Map<ResourceLocation, AdvancementProgress> changed = new HashMap<>();
-            collectBars(data, sent, changed, null);
-            if (!changed.isEmpty()) {
-                send(player, TabPackets.update(changed, false));
+    private void toast(Player player, PlayerProgress data, Trees sent, Set<Trees.Node> nodes) {
+        Set<Trees.Node> secrets = nodes.stream().filter(node -> node.conf().isSecret()).collect(Collectors.toSet());
+        // le toast montre le titre que le client connaît : celui d'un secret part juste avant
+        eachTab(sent, secrets, tab -> refresh(player, data, tab, secrets, true));
+        Map<ResourceLocation, AdvancementProgress> done = new HashMap<>();
+        for (Trees.Node node : nodes) {
+            done.put(node.id(), TabPackets.progress(node.max(), node.max()));
+            if (node.conf().getAmount() == 1) {
+                data.viewer().written[node.index()] = 1; // sans compte, son texte est déjà le bon
             }
         }
+        send(player, TabPackets.toast(done));
     }
+
+    private static void eachTab(Trees sent, Set<Trees.Node> nodes, java.util.function.Consumer<Trees.Tab> action) {
+        nodes.stream().map(Trees.Node::tab).distinct().forEach(tab -> action.accept(sent.tabs().get(tab)));
+    }
+
+    // ------------------------------------------------------------------ progrès d'un onglet
 
     /**
-     * Barres en cours dont la valeur montrée n'est plus la bonne. Un progrès terminé n'est pas pris ici : il part avec
-     * son toast.
+     * Renvoie en silence les progrès d'un onglet dont le texte n'est plus le bon : compte du joueur, premier du serveur.
+     * Rien ne part quand rien n'a changé. Un progrès retiré du client emporte ses enfants : ils sont remis avec lui.
+     *
+     * @param only   les progrès à renvoyer, ou null pour tous ceux dont le texte a changé
+     * @param reveal vrai pour les secrets de {@code only} qui viennent d'être réussis : leur vrai titre, sans leur barre,
+     *               que le toast remplit
      */
-    private void collectBars(PlayerProgress data, Trees sent, Map<ResourceLocation, AdvancementProgress> changed, Trees.Node except) {
+    private void refresh(Player player, PlayerProgress data, Trees.Tab tab, Set<Trees.Node> only, boolean reveal) {
         Viewer viewer = data.viewer();
-        Counters counters = data.counters();
-        if (counters == null) {
-            return;
+        boolean[] resent = new boolean[viewer.written.length];
+        Set<ResourceLocation> removed = new HashSet<>();
+        Batch batch = new Batch();
+        for (Trees.Node node : tab.nodes()) {
+            if (node.isRoot()) {
+                continue;
+            }
+            int i = node.index();
+            int count = service.shownCount(data, node.conf());
+            boolean own = only != null ? only.contains(node)
+                : node.written(count) != viewer.written[i] || service.shownFirst(node.conf()) != viewer.firsts[i];
+            boolean withParent = node.parent() >= 0 && resent[node.parent()];
+            if (!own && !withParent) {
+                continue;
+            }
+            resent[i] = true;
+            if (!withParent) {
+                removed.add(node.id());
+            }
+            batch.add(viewer, node, count, service.shownFirst(node.conf()), own && reveal);
         }
-        Iterator<String> ids = viewer.pending.keySet().iterator();
-        while (ids.hasNext()) {
-            String id = ids.next();
-            // retiré avant d'être lu : un compteur qui bouge après la lecture remet son progrès en attente
-            ids.remove();
-            Trees.Node node = sent.nodes().get(id);
-            if (node == null || node == except || !viewer.shownTabs.contains(node.tab())) {
-                continue;
+        if (!removed.isEmpty()) {
+            send(player, TabPackets.silent(batch.added, removed, batch.progress));
+        }
+    }
+
+    /** Progrès à ajouter chez un client : leur aspect et leur barre, notés dans {@link Viewer}. */
+    private final class Batch {
+
+        final List<AdvancementHolder> added = new ArrayList<>();
+        final Map<ResourceLocation, AdvancementProgress> progress = new HashMap<>();
+
+        void add(Viewer viewer, Trees.Node node, int count, First first, boolean reveal) {
+            int written = node.written(count);
+            added.add(reveal ? node.revealed(first) : node.holder(written, first));
+            progress.put(node.id(), TabPackets.progress(node.max(), reveal ? 0 : node.bar(count, viewer.sent.cap())));
+            viewer.written[node.index()] = written;
+            viewer.firsts[node.index()] = first;
+        }
+
+        /**
+         * Un onglet entier, à l'arrivée du joueur. Un progrès en cours part avec sa barre et le texte commun « 0 sur… »,
+         * que l'ouverture de l'onglet met à jour : les textes sont ainsi les mêmes pour tous et déjà prêts.
+         */
+        void add(PlayerProgress data, Trees.Tab tab) {
+            Viewer viewer = data.viewer();
+            for (Trees.Node node : tab.nodes()) {
+                if (node.isRoot()) {
+                    added.add(node.holder(0, null));
+                    progress.put(node.id(), TabPackets.progress(node.max(), node.max()));
+                    continue;
+                }
+                int count = service.shownCount(data, node.conf());
+                int written = count >= node.conf().getAmount() ? node.conf().getAmount() : 0;
+                First first = service.shownFirst(node.conf());
+                added.add(node.holder(written, first));
+                progress.put(node.id(), TabPackets.progress(node.max(), node.bar(count, viewer.sent.cap())));
+                viewer.written[node.index()] = written;
+                viewer.firsts[node.index()] = first;
             }
-            int bar = CriteriaCap.bar(counters.get(id), node.conf().getAmount(), sent.cap());
-            if (bar >= node.max() || bar == viewer.shown[node.index()]) {
-                continue;
-            }
-            viewer.shown[node.index()] = bar;
-            changed.put(node.id(), TabPackets.progress(node.max(), bar));
         }
     }
 
@@ -186,6 +264,7 @@ public final class Viewers {
 
     private void first(Player player, PlayerProgress data) {
         if (player.isOnline() && service.get(data.uuid()) == data && data.viewer().sent == null) {
+            service.arrive(player, data);
             sendAll(player, data, false);
         }
     }
@@ -194,37 +273,33 @@ public final class Viewers {
      * Envoie à tous les joueurs connectés leurs onglets, un joueur par tick : l'onglet entier repart chez chacun, à 200
      * joueurs tout d'un coup ce serait un tick de plusieurs dizaines de millisecondes.
      *
-     * @param removeOld vrai après un rechargement des arbres (le client a encore les anciens progrès, ils sont retirés
-     *                  dans le même paquet) ; faux après un rechargement des datapacks (le serveur a vidé le client)
-     * @param before    les arbres d'avant un rechargement des arbres : un progrès que la nouvelle quantité termine est alors
-     *                  récompensé (sans toast) comme à l'arrivée du joueur ; null sinon
+     * @param newTrees vrai après un rechargement des arbres : le client a encore les anciens progrès, ils sont retirés dans
+     *                 le même paquet, et un progrès que les nouveaux arbres terminent est récompensé (sans toast) comme à
+     *                 l'arrivée du joueur ; faux après un rechargement des datapacks (le serveur a vidé le client)
      */
-    public void resyncAll(boolean removeOld, Trees before) {
+    public void resyncAll(boolean newTrees) {
         long delay = 1L;
         for (Player player : Bukkit.getOnlinePlayers()) {
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> resync(player, removeOld, before), delay++);
+            plugin.getServer().getScheduler().runTaskLater(plugin, () -> resync(player, newTrees), delay++);
         }
     }
 
-    private void resync(Player player, boolean removeOld, Trees before) {
+    private void resync(Player player, boolean newTrees) {
         PlayerProgress data = player.isOnline() ? service.get(player.getUniqueId()) : null;
-        if (data == null) {
-            return;
+        if (data == null || data.counters() == null || data.viewer().sent == null) {
+            return; // pas encore arrivé : son premier envoi prend les nouveaux arbres
         }
-        if (before != null) {
-            service.catchUpRewards(data, before);
+        if (newTrees) {
+            service.arrive(player, data);
         }
-        if (data.counters() != null && data.viewer().sent != null) {
-            sendAll(player, data, removeOld);
-        }
+        sendAll(player, data, newTrees);
     }
 
     /** Premier envoi ou renvoi complet, silencieux : un paquet avec les onglets visibles et la barre de chaque progrès. */
     private void sendAll(Player player, PlayerProgress data, boolean removeOld) {
         Trees now = trees.current();
         Viewer viewer = data.viewer();
-        Counters counters = data.counters();
-        if (counters == null) {
+        if (data.counters() == null) {
             return;
         }
         Set<ResourceLocation> removed = Set.of();
@@ -235,28 +310,18 @@ public final class Viewers {
             }
             keep = new HashSet<>(viewer.shownTabs); // un onglet déjà montré le reste : sa condition n'est évaluée que tant qu'il est caché
         }
-        List<Trees.Tab> tabs = new ArrayList<>();
+        viewer.written = new int[now.nodeCount()];
+        viewer.firsts = new First[now.nodeCount()];
+        viewer.shownTabs.clear();
+        viewer.sent = now;
+        Batch batch = new Batch();
         for (Trees.Tab tab : now.tabs().values()) {
-            if (keep.contains(tab.id()) || visible(player, tab.showIf())) {
-                tabs.add(tab);
+            if (keep.contains(tab.id()) || Papi.test(player, tab.showIf())) {
+                viewer.shownTabs.add(tab.id());
+                batch.add(data, tab);
             }
         }
-        // les fils des régions notent dès que « sent » est posé : tout ce qui bouge après la remise à zéro est relu
-        int[] shown = new int[now.nodeCount()];
-        viewer.shown = shown;
-        viewer.shownTabs.clear();
-        tabs.forEach(tab -> viewer.shownTabs.add(tab.id()));
-        viewer.sent = now;
-        viewer.pending.clear();
-        send(player, TabPackets.tabs(tabs, removed, barOf(now, counters, shown)));
-    }
-
-    private static ToIntFunction<Trees.Node> barOf(Trees now, Counters counters, int[] shown) {
-        return node -> {
-            int bar = CriteriaCap.bar(counters.get(node.conf().getFullId()), node.conf().getAmount(), now.cap());
-            shown[node.index()] = bar;
-            return bar;
-        };
+        send(player, TabPackets.silent(batch.added, removed, batch.progress));
     }
 
     private static Set<ResourceLocation> idsOf(Trees sent, Set<String> tabIds) {
@@ -281,30 +346,27 @@ public final class Viewers {
             return;
         }
         PlayerProgress data = service.get(player.getUniqueId());
-        Counters counters = data == null ? null : data.counters();
         Viewer viewer = data == null ? null : data.viewer();
         Trees sent = viewer == null ? null : viewer.sent;
-        if (sent == null || counters == null || sent != trees.current()) {
+        if (sent == null || data.counters() == null || sent != trees.current()) {
             return; // rien n'est encore parti, ou un renvoi complet est en route
         }
-        List<Trees.Tab> shownNow = null;
+        Batch batch = new Batch();
         for (Trees.Tab tab : sent.tabs().values()) {
-            if (tab.showIf().isEmpty() || viewer.shownTabs.contains(tab.id()) || !visible(player, tab.showIf())) {
+            if (tab.showIf().isEmpty() || viewer.shownTabs.contains(tab.id()) || !Papi.test(player, tab.showIf())) {
                 continue;
             }
-            if (shownNow == null) {
-                shownNow = new ArrayList<>();
-            }
-            shownNow.add(tab);
             viewer.shownTabs.add(tab.id());
+            batch.add(data, tab);
         }
-        if (shownNow != null) {
-            send(player, TabPackets.tabs(shownNow, Set.of(), barOf(sent, counters, viewer.shown)));
+        if (!batch.added.isEmpty()) {
+            send(player, TabPackets.silent(batch.added, Set.of(), batch.progress));
         }
     }
 
     /** Arrêt du plugin : retire les onglets chez les joueurs connectés. */
     public void removeAll() {
+        PacketEvents.getAPI().getEventManager().unregisterListener(openedTabs);
         for (PlayerProgress data : service.online()) {
             Viewer viewer = data.viewer();
             Trees sent = viewer.sent;
@@ -313,26 +375,6 @@ public final class Viewers {
                 send(player, TabPackets.remove(idsOf(sent, viewer.shownTabs)));
             }
         }
-    }
-
-    /** Condition « A == B » ou « A != B » (placeholders du joueur) pour montrer un onglet ; absente = toujours. */
-    static boolean visible(Player player, String condition) {
-        if (condition == null || condition.isBlank()) {
-            return true;
-        }
-        boolean equals = condition.contains(" == ");
-        String op = equals ? " == " : " != ";
-        int at = condition.indexOf(op);
-        if (at < 0) {
-            return true;
-        }
-        String left = condition.substring(0, at);
-        String right = condition.substring(at + op.length());
-        if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            left = me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, left);
-            right = me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, right);
-        }
-        return left.trim().equalsIgnoreCase(right.trim()) == equals;
     }
 
     private void send(Player player, WrapperPlayServerUpdateAdvancements packet) {

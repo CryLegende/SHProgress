@@ -166,8 +166,10 @@ public final class SHProgress extends JavaPlugin {
         }
     }
 
-    /** Premier démarrage : installe l'arbre par défaut (identifiants "tree/...", utilisés par SHCrates). */
+    /** Guide des arbres, et au premier démarrage l'arbre par défaut (identifiants "tree/...", utilisés par SHCrates). */
     private void setupDefaultConfig() {
+        // réécrit à chaque démarrage : il décrit toujours les options de cette version
+        saveResource("documentation.yml", true);
         File treesFolder = new File(getDataFolder(), "trees");
         if (treesFolder.exists()) {
             return;

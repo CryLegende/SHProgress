@@ -1,6 +1,7 @@
 package org.Cry_Legende.sHProgress.data;
 
 import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
+import org.Cry_Legende.sHProgress.tree.Counter;
 import org.Cry_Legende.sHProgress.tree.ObjectiveIndex;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
@@ -12,7 +13,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Coût d'un événement de jeu : recherche du progrès, compteur, gain noté, barre notée. Affiche les nanosecondes par événement. */
+/** Coût d'un événement de jeu : recherche du progrès, compteur, gain noté. Affiche les nanosecondes par événement. */
 class EventCostTest {
 
     private static final String[] NAMES = {"COAL_ORE", "IRON_ORE", "DIAMOND_ORE", "NETHERRACK", "STONE", "COBBLESTONE", "DIRT", "GRASS_BLOCK",
@@ -43,21 +44,24 @@ class EventCostTest {
         }
 
         long counted = 0;
+        long finished = 0;
         for (int round = 0; round < 2; round++) {
             long start = System.nanoTime();
             int total = round == 0 ? 300_000 : 1_000_000;
             for (int i = 0; i < total; i++) {
                 for (ConfiguredAdvancement target : index.get(events[i & 4095])) {
-                    String id = target.getFullId();
                     // même chemin que ProgressService.gain, sans le joueur ni les arbres
-                    if (player.counters().get(id) >= target.getAmount()) {
+                    Counter counter = target.getCounter();
+                    if (player.counters().get(counter.id()) >= counter.cap()) {
                         continue;
                     }
-                    long change = player.count(id, 1, target.getAmount());
-                    if (Counters.after(change) != Counters.before(change)) {
-                        player.viewer().mark(id);
-                        counted++;
+                    long change = player.count(counter.id(), 1, counter.cap());
+                    for (ConfiguredAdvancement tier : counter.tiers()) {
+                        if (Counters.before(change) < tier.getAmount() && Counters.after(change) >= tier.getAmount()) {
+                            finished++;
+                        }
                     }
+                    counted++;
                 }
             }
             long elapsed = System.nanoTime() - start;
@@ -67,6 +71,6 @@ class EventCostTest {
                 assertTrue((double) elapsed / total < 5_000, "un événement coûte moins de 5 µs");
             }
         }
-        assertTrue(counted > 0);
+        assertTrue(counted > 0 && finished < 25);
     }
 }
