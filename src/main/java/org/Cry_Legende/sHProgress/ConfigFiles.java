@@ -31,11 +31,9 @@ public final class ConfigFiles {
             return file;
         }
 
-        /** Message de l'analyseur sur une seule ligne, sans code couleur. */
+        /** La ligne et le problème, sans le nom du fichier. */
         public String detail() {
-            String text = getCause() == null || getCause().getMessage() == null ? String.valueOf(getCause()) : getCause().getMessage();
-            text = text.replaceAll("\\s*\\R\\s*", " ").replace('&', '+').trim();
-            return text.length() > 220 ? text.substring(0, 220) + "..." : text;
+            return getCause() == null || getCause().getMessage() == null ? String.valueOf(getCause()) : getCause().getMessage();
         }
     }
 
@@ -60,8 +58,10 @@ public final class ConfigFiles {
     /** Vérifie qu'un fichier YAML se lit sans erreur ; {@code label} est le nom affiché dans le message d'erreur. */
     public static void check(File file, String label) throws ReadError {
         try {
-            new YamlConfiguration().load(file);
-        } catch (IOException | InvalidConfigurationException e) {
+            FichierConfig.lire(file.toPath());
+        } catch (InvalidConfigurationException e) {
+            throw new ReadError(label, e.getCause() != null ? e.getCause() : e);
+        } catch (IOException e) {
             throw new ReadError(label, e);
         }
     }

@@ -8,12 +8,14 @@ import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import org.Cry_Legende.socle.FichierConfig;
 import org.Cry_Legende.socle.NomsJeu;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -107,7 +109,13 @@ public final class TreeLoader {
 
     private void loadTree(File file, Build build, int cap, Texts texts) {
         String tabId = file.getName().substring(0, file.getName().length() - ".yml".length());
-        FileConfiguration config = YamlConfiguration.loadConfiguration(file);
+        FileConfiguration config;
+        try {
+            config = FichierConfig.lire(file.toPath());
+        } catch (IOException | InvalidConfigurationException e) {
+            log.severe("trees/" + e.getMessage() + ". Cet onglet est ignoré.");
+            return;
+        }
         ConfigurationSection options = config.getConfigurationSection("options");
         if (options == null) {
             log.warning("Le fichier '" + file.getName() + "' n'a pas de section 'options'. L'onglet sera ignoré.");
