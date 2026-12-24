@@ -1,6 +1,6 @@
 package org.Cry_Legende.sHProgress.data;
 
-import org.Cry_Legende.sHProgress.NomsJeu;
+import org.Cry_Legende.socle.NomsJeu;
 import org.Cry_Legende.sHProgress.tree.ConfiguredAdvancement;
 import org.bukkit.Material;
 import org.bukkit.Statistic;
