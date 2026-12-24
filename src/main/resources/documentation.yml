@@ -44,8 +44,8 @@ options:
 
   # afficher-si: (Optionnel) Condition pour que l'onglet soit montré à un joueur : "A == B" ou "A != B".
   # Les placeholders de PlaceholderAPI (s'il est présent) sont remplacés dans A et B, la casse est ignorée.
-  # Sans cette option, l'onglet est montré à tout le monde. Un onglet caché apparaît dès que la condition devient
-  # vraie, au plus tard à la prochaine commande /shprogress progress lancée pour ce joueur.
+  # Sans cette option, l'onglet est montré à tout le monde. La condition est relue à l'arrivée du
+  # joueur, au rechargement du plugin et à chaque commande /shprogress progress lancée pour lui.
   # Exemple (onglet réservé aux nouveaux joueurs) : "%shguide_nouveau% == oui"
   # afficher-si: "%shguide_nouveau% == oui"
 

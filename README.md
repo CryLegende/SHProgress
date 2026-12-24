@@ -26,7 +26,7 @@ Chaque fichier de `trees/` est un onglet du menu des progrès (touche L). L'ongl
 
 Toutes les options d'un arbre sont expliquées dans [`documentation.yml`](src/main/resources/documentation.yml), que le plugin réécrit dans son dossier à chaque démarrage.
 
-L'option `options.afficher-si: "A == B"` (ou `!=`) ne montre l'onglet qu'aux joueurs pour qui la condition est vraie. Les placeholders de PlaceholderAPI y sont remplacés s'il est présent, et la casse est ignorée. Un onglet caché apparaît dès que la condition devient vraie, au plus tard à la prochaine commande `/shprogress progress` lancée pour ce joueur. Dans les récompenses, `%player%` est remplacé par le nom du joueur dans les commandes comme dans les messages.
+L'option `options.afficher-si: "A == B"` (ou `!=`) ne montre l'onglet qu'aux joueurs pour qui la condition est vraie. Les placeholders de PlaceholderAPI y sont remplacés s'il est présent, et la casse est ignorée. La condition est relue à l'arrivée du joueur, au rechargement du plugin et à chaque commande `/shprogress progress` lancée pour lui : c'est là qu'un onglet caché apparaît. Dans les récompenses, `%player%` est remplacé par le nom du joueur dans les commandes comme dans les messages.
 
 Les progrès du jeu (onglets Histoire, Nether, Aventure...) sont cachés par un datapack que le plugin écrit lui-même, sauf ceux des recettes : le livre de recettes se débloque comme d'habitude.
 
