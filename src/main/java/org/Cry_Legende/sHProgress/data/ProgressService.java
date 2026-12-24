@@ -540,6 +540,11 @@ public final class ProgressService {
         }
     }
 
+    /** « affichage.bulles-si » : ce joueur reçoit les toasts de ses progrès. */
+    public boolean toasts(Player player) {
+        return org.Cry_Legende.sHProgress.Papi.test(player, plugin.getConfig().getString("affichage.bulles-si", ""));
+    }
+
     /** À partir de combien de progrès terminés d'un coup une seule ligne remplace leurs messages et leurs toasts. */
     public int groupFrom() {
         return Math.max(2, plugin.getConfig().getInt("recompenses.grouper-des", 3));

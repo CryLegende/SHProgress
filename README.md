@@ -79,6 +79,7 @@ Clés de `config.yml`
 | `base-de-donnees.sauvegarde-secondes` | Intervalle entre deux écritures des gains en base (redémarrage) |
 | `affichage.delai-onglets-ticks` | Délai entre l'arrivée d'un joueur et l'envoi des arbres à son client |
 | `affichage.plafond-criteres` | Cases de la petite barre du jeu, donc critères envoyés au client par progrès, au plus (10 par défaut, 0 = aucun plafond) |
+| `affichage.bulles-si` | Condition (`A == B`, `A != B`, placeholders) pour qu'un joueur voie la bulle d'un progrès terminé ; vide, toujours |
 | `affichage.icone-secret` | Icône d'un progrès secret pas encore réussi |
 | `releves.secondes` | Intervalle entre deux lectures des progrès `placeholder` |
 | `recompenses.grouper-des`, `commandes-groupe`, `commandes-sautees`, `intervalle-ticks` | Récompenses de plusieurs progrès terminés d'un coup |

@@ -139,8 +139,8 @@ public final class Viewers {
         if (sent != null) {
             Set<Trees.Node> nodes = confs.stream().map(conf -> sent.nodes().get(conf.getFullId()))
                 .filter(node -> node != null && viewer.shownTabs.contains(node.tab())).collect(Collectors.toSet());
-            if (confs.size() >= service.groupFrom()) {
-                // plusieurs d'un coup : ils passent à « terminé » sans toast, une ligne dans le chat les annonce
+            if (confs.size() >= service.groupFrom() || !service.toasts(player)) {
+                // plusieurs d'un coup, ou un joueur à qui « bulles-si » les épargne : ils passent à « terminé » sans toast
                 eachTab(sent, nodes, tab -> refresh(player, data, tab, nodes, false));
             } else if (!nodes.isEmpty()) {
                 toast(player, data, sent, nodes);

@@ -59,6 +59,10 @@ affichage:
   # Délai, en ticks (20 = 1 s), entre l'arrivée d'un joueur et l'envoi de ses onglets (touche L). Les compteurs avancent
   # pendant ce temps ; l'onglet, lui, attend. 0 = dès que la progression du joueur est lue.
   delai-onglets-ticks: 100
+  # Condition pour qu'un joueur voie la bulle d'un progrès terminé, en haut à droite (« A == B » ou « A != B », placeholders
+  # permis). Vide : toujours. Le progrès, son message et ses récompenses ne changent pas.
+  # Exemple, pas de bulle pendant un tutoriel : '%shguide_tutoriel% != oui'
+  bulles-si: ''
   # Cases de la petite barre du jeu, à droite du titre, au plus. Le client reçoit un critère par case : une barre de 5000
   # cases pèse 5000 critères par joueur et fait ramer les petits PC. Au-delà du plafond, elle montre le compteur réel
   # ramené proportionnellement (750 sur 1 500 s'affiche 5/10) ; le vrai compte est écrit dessous. Les compteurs, les
