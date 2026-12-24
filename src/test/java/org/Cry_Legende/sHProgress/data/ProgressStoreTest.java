@@ -3,8 +3,6 @@ package org.Cry_Legende.sHProgress.data;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.Cry_Legende.sHProgress.data.ProgressStore.Gain;
-import org.Cry_Legende.sHProgress.data.ProgressStore.ImportMismatch;
-import org.Cry_Legende.sHProgress.data.ProgressStore.ImportResult;
 import org.Cry_Legende.sHProgress.data.ProgressStore.Loaded;
 import org.Cry_Legende.sHProgress.tree.First;
 import org.junit.jupiter.api.AfterEach;
@@ -12,7 +10,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,7 +22,6 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -176,53 +172,6 @@ class ProgressStoreTest {
         assertEquals(new First("Vrai", 3L), store.loadFirsts().get("tree/b"));
     }
 
-    private static Map<UUID, Map<String, Integer>> files(UUID first, UUID second) {
-        Map<UUID, Map<String, Integer>> data = new LinkedHashMap<>();
-        data.put(first, Map.of("tree/a", 5, "tree/b", 10, "tree/c", 0));
-        data.put(second, Map.of("tree/a", 10));
-        return data;
-    }
-
-    @Test
-    void importCopiesAndVerifiesThenCanBeRerun() throws Exception {
-        UUID first = UUID.randomUUID();
-        UUID second = UUID.randomUUID();
-        ImportResult done = store.importProgress(files(first, second), (id, value) -> value >= 10, 1L);
-        assertEquals(2, done.players());
-        assertEquals(3, done.rows());
-        assertEquals(2, done.rewards());
-        assertEquals(Map.of("tree/a", 5, "tree/b", 10), store.load(first));
-        assertFalse(store.claimReward(first, "tree/b", 2L));
-        assertFalse(store.claimReward(second, "tree/a", 2L));
-        assertTrue(store.claimReward(first, "tree/a", 2L), "un progrès commencé n'est pas récompensé");
-        // relancée (suppression des fichiers inachevée) : les lignes égales passent, rien n'est compté deux fois
-        ImportResult again = store.importProgress(files(first, second), (id, value) -> value >= 10, 3L);
-        assertEquals(3, again.rows());
-        assertEquals(Map.of("tree/a", 5, "tree/b", 10), store.load(first));
-    }
-
-    @Test
-    void importAcceptsAHigherValueAlreadyInTheBase() throws Exception {
-        UUID first = UUID.randomUUID();
-        UUID second = UUID.randomUUID();
-        // le joueur a joué depuis une première reprise dont la suppression n'avait pas abouti
-        store.add(second, Map.of("tree/a", new Gain(10, 10)));
-        store.add(first, Map.of("tree/a", new Gain(8, 10), "tree/b", new Gain(10, 10)));
-        ImportResult result = store.importProgress(files(first, second), (id, value) -> value >= 10, 1L);
-        assertEquals(3, result.rows());
-        assertEquals(Map.of("tree/a", 8, "tree/b", 10), store.load(first), "la valeur de la base n'est pas touchée");
-    }
-
-    @Test
-    void importWithAMissingRowOrALowerValueIsRefused() throws Exception {
-        UUID first = UUID.randomUUID();
-        UUID second = UUID.randomUUID();
-        store.add(first, Map.of("tree/a", new Gain(4, 10)));
-        assertThrows(ImportMismatch.class, () -> store.importProgress(files(first, second), (id, value) -> value >= 10, 1L));
-        assertEquals(Map.of("tree/a", 4), store.load(first));
-        assertTrue(store.load(second).isEmpty());
-    }
-
     @Test
     void aDeletedRewardCanBeClaimedAgain() throws Exception {
         UUID player = UUID.randomUUID();
@@ -231,18 +180,5 @@ class ProgressStoreTest {
         store.deleteReward(player, "tree/a");
         assertTrue(store.claimReward(player, "tree/a", 3L));
         store.deleteReward(player, "tree/inconnu");
-    }
-
-    @Test
-    void importWithADifferentValueAlreadyInTheBaseWritesNothing() throws Exception {
-        UUID first = UUID.randomUUID();
-        UUID second = UUID.randomUUID();
-        // le second joueur a déjà une autre valeur en base : tout est annulé, y compris le premier joueur
-        store.add(second, Map.of("tree/a", new Gain(7, 10)));
-        assertThrows(ImportMismatch.class, () -> store.importProgress(files(first, second), (id, value) -> value >= 10, 1L));
-        assertTrue(store.load(first).isEmpty());
-        assertEquals(Map.of("tree/a", 7), store.load(second));
-        assertTrue(store.loadPlayer(first).rewarded().isEmpty());
-        assertTrue(store.loadPlayer(second).rewarded().isEmpty());
     }
 }

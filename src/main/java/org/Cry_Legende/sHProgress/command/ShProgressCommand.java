@@ -250,6 +250,10 @@ public final class ShProgressCommand implements BasicCommand {
             send(sender, "invalid-amount");
             return;
         }
+        if (progress.snapshot(target.getUniqueId()) == null) {
+            send(sender, "info-loading", "%player%", target.getName()); // rien ne compte encore pour lui
+            return;
+        }
 
         int before = progress.progression(target.getUniqueId(), advConfig);
         // Un onglet caché (options.afficher-si) s'affiche dès que sa condition devient vraie
@@ -258,7 +262,8 @@ public final class ShProgressCommand implements BasicCommand {
         int after = progress.progression(target.getUniqueId(), advConfig);
 
         if (feedback) {
-            String key = after > before ? "progress-gained" : after >= advConfig.getAmount() ? "progress-already-done" : "progress-locked";
+            String key = amount < 0 ? "progress-removed" : after > before ? "progress-gained"
+                : after >= advConfig.getAmount() ? "progress-already-done" : "progress-locked";
             send(sender, key, "%gained%", String.valueOf(after - before), "%player%", target.getName(),
                 "%advancement%", advConfig.getFullId(), "%progress%", String.valueOf(after), "%amount%", String.valueOf(advConfig.getAmount()));
         }

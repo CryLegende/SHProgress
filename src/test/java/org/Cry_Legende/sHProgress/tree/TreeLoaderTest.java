@@ -124,9 +124,9 @@ class TreeLoaderTest {
         assertEquals(first.id(), advancement(second).getParent());
         assertEquals(tab.nodes().get(0).id(), advancement(first).getParent());
         // la barre suit le compteur réel, jamais terminée avant
-        assertEquals(50, trees.barOf("mon_arbre/premier", 2500));
-        assertEquals(99, trees.barOf("mon_arbre/premier", 4999));
-        assertEquals(100, trees.barOf("mon_arbre/premier", 5000));
+        assertEquals(50, first.bar(2500, trees.cap()));
+        assertEquals(99, first.bar(4999, trees.cap()));
+        assertEquals(100, first.bar(5000, trees.cap()));
         assertEquals(2, trees.nodeCount());
         assertEquals(0, first.index());
         assertEquals(1, second.index());

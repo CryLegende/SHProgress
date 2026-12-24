@@ -14,7 +14,7 @@
 #   %total%        Progrès au total (info-header, info-tree).
 #   %player%       Pseudo du joueur visé.
 #   %advancement%  Identifiant du progrès (arbre/progrès).
-#   %gained%       Quantité ajoutée.
+#   %gained%       Quantité ajoutée, ou retirée (progress-removed).
 #   %progress%     Progression du joueur après l'ajout.
 #   %amount%       Quantité nécessaire pour terminer le progrès.
 #   %keys%         Options modifiées qui demandent un redémarrage (reload-restart).
@@ -41,6 +41,7 @@ player-offline: "Le joueur &e%player% &7n'est pas &cen ligne&7."
 unknown-advancement: "Le progrès &e%advancement% &cn'existe pas&7."
 invalid-amount: "La quantité doit être un &cnombre entier&7."
 progress-gained: "&a+%gained% &7pour &e%player% &7sur &e%advancement% &7(%progress%/%amount%)."
+progress-removed: "&c%gained% &7pour &e%player% &7sur &e%advancement% &7(%progress%/%amount%), un progrès terminé le reste."
 progress-already-done: "&eDéjà terminé &7pour &e%player% &7sur &e%advancement% &7(%progress%/%amount%)."
 progress-locked: "&6Verrouillé &7(progrès parent non terminé) pour &e%player% &7sur &e%advancement% &7(%progress%/%amount%)."
 

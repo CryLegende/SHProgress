@@ -14,13 +14,12 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.BiPredicate;
 
 /**
  * Progression des joueurs en MariaDB, partagée par tous les serveurs (HikariCP et le pilote MariaDB viennent de
  * {@link org.Cry_Legende.sHProgress.SHProgressLoader}).
  *
- * <p>Toutes les méthodes bloquent : à appeler hors du fil principal et hors du fil du bus.</p>
+ * <p>Toutes les méthodes bloquent : à appeler hors du fil principal.</p>
  */
 public class ProgressStore {
 
@@ -32,20 +31,8 @@ public class ProgressStore {
     public record Gain(int amount, int cap) {
     }
 
-    /** Résultat de la reprise des fichiers : joueurs, lignes de progression et récompenses marquées. */
-    public record ImportResult(int players, int rows, int rewards) {
-    }
-
     /** Ce que la base sait d'un joueur à son arrivée. */
     public record Loaded(Map<String, Integer> progress, Set<String> rewarded) {
-    }
-
-    /** Relecture de la reprise différente de ce que les fichiers contiennent : rien n'est écrit. */
-    public static final class ImportMismatch extends SQLException {
-
-        public ImportMismatch(String message) {
-            super(message);
-        }
     }
 
     private final HikariDataSource pool;
@@ -247,101 +234,6 @@ public class ProgressStore {
             ps.setString(2, advancement);
             ps.executeUpdate();
         }
-    }
-
-    /**
-     * Reprend la progression des fichiers playerdata/ (joueur -> progrès -> valeur) en une seule transaction : chaque
-     * compteur positif est ajouté s'il manque, chaque progrès terminé est marqué comme déjà récompensé, puis tout est
-     * relu dans la même transaction et comparé ligne par ligne au contenu des fichiers. Une ligne manquante ou une
-     * valeur inférieure à celle du fichier annule tout. Relancée après une suppression qui n'a pas abouti, la reprise
-     * passe : les lignes déjà là sont égales, ou supérieures si le joueur a joué depuis.
-     *
-     * @param completed vrai si la valeur termine le progrès (identifiant, valeur)
-     * @throws ImportMismatch si la base ne contient pas au moins ce que les fichiers contiennent
-     */
-    public ImportResult importProgress(Map<UUID, Map<String, Integer>> data, BiPredicate<String, Integer> completed, long now) throws SQLException {
-        int players = 0;
-        int rows = 0;
-        int rewards = 0;
-        try (Connection c = pool.getConnection()) {
-            c.setAutoCommit(false);
-            try {
-                try (PreparedStatement progress = c.prepareStatement("INSERT IGNORE INTO " + PROGRESS + " (uuid, advancement, progress) VALUES (?, ?, ?)");
-                     PreparedStatement reward = c.prepareStatement("INSERT IGNORE INTO " + REWARDS + " (uuid, advancement, claimed_at) VALUES (?, ?, ?)")) {
-                    for (Map.Entry<UUID, Map<String, Integer>> player : data.entrySet()) {
-                        for (Map.Entry<String, Integer> entry : player.getValue().entrySet()) {
-                            if (entry.getValue() == null || entry.getValue() <= 0) {
-                                continue;
-                            }
-                            progress.setString(1, player.getKey().toString());
-                            progress.setString(2, entry.getKey());
-                            progress.setInt(3, entry.getValue());
-                            progress.addBatch();
-                            if (completed.test(entry.getKey(), entry.getValue())) {
-                                reward.setString(1, player.getKey().toString());
-                                reward.setString(2, entry.getKey());
-                                reward.setLong(3, now);
-                                reward.addBatch();
-                            }
-                        }
-                        progress.executeBatch();
-                        reward.executeBatch();
-                    }
-                }
-                // relecture dans la même transaction, ligne par ligne
-                for (Map.Entry<UUID, Map<String, Integer>> player : data.entrySet()) {
-                    String uuid = player.getKey().toString();
-                    Map<String, Integer> stored = new HashMap<>();
-                    Set<String> rewarded = new HashSet<>();
-                    try (PreparedStatement ps = c.prepareStatement("SELECT advancement, progress FROM " + PROGRESS + " WHERE uuid = ?")) {
-                        ps.setString(1, uuid);
-                        try (ResultSet rs = ps.executeQuery()) {
-                            while (rs.next()) {
-                                stored.put(rs.getString(1), rs.getInt(2));
-                            }
-                        }
-                    }
-                    try (PreparedStatement ps = c.prepareStatement("SELECT advancement FROM " + REWARDS + " WHERE uuid = ?")) {
-                        ps.setString(1, uuid);
-                        try (ResultSet rs = ps.executeQuery()) {
-                            while (rs.next()) {
-                                rewarded.add(rs.getString(1));
-                            }
-                        }
-                    }
-                    boolean any = false;
-                    for (Map.Entry<String, Integer> entry : player.getValue().entrySet()) {
-                        if (entry.getValue() == null || entry.getValue() <= 0) {
-                            continue;
-                        }
-                        any = true;
-                        Integer found = stored.get(entry.getKey());
-                        if (found == null) {
-                            throw new ImportMismatch("ligne manquante en base : " + uuid + " " + entry.getKey());
-                        }
-                        if (found < entry.getValue()) {
-                            throw new ImportMismatch("valeur inférieure en base pour " + uuid + " " + entry.getKey()
-                                + " : fichier " + entry.getValue() + ", base " + found);
-                        }
-                        rows++;
-                        if (completed.test(entry.getKey(), entry.getValue())) {
-                            if (!rewarded.contains(entry.getKey())) {
-                                throw new ImportMismatch("récompense manquante en base : " + uuid + " " + entry.getKey());
-                            }
-                            rewards++;
-                        }
-                    }
-                    if (any) {
-                        players++;
-                    }
-                }
-                c.commit();
-            } catch (SQLException | RuntimeException e) {
-                c.rollback();
-                throw e;
-            }
-        }
-        return new ImportResult(players, rows, rewards);
     }
 
     public void close() {

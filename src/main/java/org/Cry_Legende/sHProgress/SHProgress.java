@@ -2,7 +2,6 @@ package org.Cry_Legende.sHProgress;
 
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.Cry_Legende.sHProgress.command.ShProgressCommand;
-import org.Cry_Legende.sHProgress.data.LegacyImport;
 import org.Cry_Legende.sHProgress.data.ProgressService;
 import org.Cry_Legende.sHProgress.data.ProgressStore;
 import org.Cry_Legende.sHProgress.listeners.BlockBreakListener;
@@ -15,11 +14,11 @@ import org.Cry_Legende.sHProgress.tab.Viewers;
 import org.Cry_Legende.sHProgress.tree.ServerIcons;
 import org.Cry_Legende.sHProgress.tree.Trees;
 import org.Cry_Legende.sHProgress.tree.TreeManager;
+import org.Cry_Legende.socle.Socle;
 import org.bukkit.Bukkit;
 import org.bukkit.advancement.Advancement;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
-import org.bukkit.permissions.Permission;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -38,7 +37,6 @@ public final class SHProgress extends JavaPlugin {
      * à les distinguer.
      */
     private static volatile Thread serverThread;
-    private static SHProgress instance;
     private TreeManager trees;
     private Viewers viewers;
     private ProgressService progress;
@@ -67,15 +65,8 @@ public final class SHProgress extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        instance = this;
         serverThread = Thread.currentThread();
-        // Un chargement à chaud n'enregistre pas les permissions du plugin : on déclare celles qui manquent
-        PluginManager pluginManager = getServer().getPluginManager();
-        for (Permission permission : getPluginMeta().getPermissions()) {
-            if (pluginManager.getPermission(permission.getName()) == null) {
-                pluginManager.addPermission(permission);
-            }
-        }
+        Socle.demarrer(this);
         // Un fichier illisible n'empêche pas le démarrage : les valeurs du jar servent jusqu'au prochain reload
         try {
             config = ConfigFiles.read(this, "config.yml");
@@ -90,9 +81,6 @@ public final class SHProgress extends JavaPlugin {
         Trees loaded = trees.load();
 
         openStore();
-        if (!importLegacyFiles()) {
-            return;
-        }
 
         this.viewers = new Viewers(this, trees);
         this.progress = new ProgressService(this, trees, store, viewers);
@@ -129,7 +117,7 @@ public final class SHProgress extends JavaPlugin {
         }
     }
 
-    /** Ouvre la base. Sans elle le plugin démarre quand même, sauf s'il doit reprendre des fichiers de joueurs. */
+    /** Ouvre la base. Sans elle le plugin démarre quand même : rien ne compte tant qu'elle ne répond pas. */
     private void openStore() {
         store = new ProgressStore(
             getConfig().getString("base-de-donnees.url"),
@@ -140,29 +128,6 @@ public final class SHProgress extends JavaPlugin {
             store.createTables();
         } catch (SQLException e) {
             getLogger().warning("Tables de la progression non vérifiées (base injoignable ou droits manquants) : " + e.getMessage());
-        }
-    }
-
-    /** Reprend les fichiers playerdata/ dans la base. Faux, plugin désactivé, si la reprise échoue : les fichiers restent. */
-    private boolean importLegacyFiles() {
-        try {
-            LegacyImport.Result result = LegacyImport.run(getDataFolder().toPath(), store,
-                (id, value) -> {
-                    var conf = trees.getConfigured(id);
-                    return conf != null && value >= conf.getAmount();
-                }, System.currentTimeMillis());
-            if (result != null) {
-                getLogger().info("Reprise des fichiers de joueurs : " + result.players() + " joueurs, " + result.rows()
-                    + " lignes de progression, " + result.rewards() + " récompenses marquées comme données, "
-                    + result.files() + " fichiers supprimés.");
-            }
-            return true;
-        } catch (LegacyImport.Failure e) {
-            getLogger().severe("Reprise des fichiers de joueurs impossible, plugin désactivé, fichiers intacts : " + e.getMessage());
-            store.close();
-            store = null;
-            getServer().getPluginManager().disablePlugin(this);
-            return false;
         }
     }
 
@@ -218,10 +183,6 @@ public final class SHProgress extends JavaPlugin {
     /** Remplace la configuration par un config.yml déjà lu sans erreur. */
     public void applyConfig(FileConfiguration loaded) {
         config = loaded;
-    }
-
-    public static SHProgress getInstance() {
-        return instance;
     }
 
     public TreeManager trees() {

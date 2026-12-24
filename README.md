@@ -101,8 +101,6 @@ Un progrès `placeholder` est lu à l'arrivée du joueur, à l'ouverture de son 
 
 Le premier joueur d'un progrès est noté par `INSERT IGNORE` dans `shprogress_first`, donc une seule fois même si deux joueurs le terminent au même instant. À la création de la table, tout progrès déjà terminé par quelqu'un prend sa ligne sans nom : personne ne sait qui était le premier, et aucun faux nom ne s'affiche.
 
-Si `plugins/SHProgress/playerdata/` contient des fichiers `<uuid>.yml`, ils sont repris au démarrage : tout est lu d'abord (un fichier illisible n'écrit rien et désactive le plugin avec la cause), les compteurs et les récompenses des progrès terminés sont écrits en une transaction, relus et comparés ligne par ligne aux fichiers avant validation, puis les fichiers sont supprimés. Relancée après une suppression inachevée, la reprise passe sans rien compter deux fois.
-
 Tables (créées au démarrage, ou à la main avec [`sql/schema.sql`](sql/schema.sql)) :
 
 | Table | Colonnes | Rôle |

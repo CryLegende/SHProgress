@@ -187,13 +187,4 @@ public final class Trees {
     public int nodeCount() {
         return nodeCount;
     }
-
-    /**
-     * Valeur de la barre (nombre de critères faits chez le client) pour un compteur réel de ce progrès, ou -1 si le
-     * progrès n'est plus dans les arbres chargés.
-     */
-    public int barOf(String fullId, int real) {
-        ConfiguredAdvancement conf = configured.get(fullId);
-        return conf == null ? -1 : CriteriaCap.bar(real, conf.getAmount(), cap);
-    }
 }

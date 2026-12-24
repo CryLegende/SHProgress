@@ -1,6 +1,6 @@
 package org.Cry_Legende.sHProgress.data;
 
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import org.Cry_Legende.sHProgress.Papi;
 import org.Cry_Legende.sHProgress.SHProgress;
 import org.Cry_Legende.sHProgress.data.ProgressStore.Gain;
 import org.Cry_Legende.sHProgress.data.ProgressStore.Loaded;
@@ -10,6 +10,7 @@ import org.Cry_Legende.sHProgress.tree.Counter;
 import org.Cry_Legende.sHProgress.tree.First;
 import org.Cry_Legende.sHProgress.tree.TreeManager;
 import org.Cry_Legende.sHProgress.tree.Trees;
+import org.Cry_Legende.socle.Couleurs;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.IllegalPluginAccessException;
@@ -542,7 +543,7 @@ public final class ProgressService {
 
     /** « affichage.bulles-si » : ce joueur reçoit les toasts de ses progrès. */
     public boolean toasts(Player player) {
-        return org.Cry_Legende.sHProgress.Papi.test(player, plugin.getConfig().getString("affichage.bulles-si", ""));
+        return Papi.test(player, plugin.getConfig().getString("affichage.bulles-si", ""));
     }
 
     /** À partir de combien de progrès terminés d'un coup une seule ligne remplace leurs messages et leurs toasts. */
@@ -599,7 +600,7 @@ public final class ProgressService {
         }
         for (String msg : conf.getRewardMessages()) {
             if (msg != null && !msg.isEmpty()) {
-                player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(msg.replace("%player%", payout.name())));
+                player.sendMessage(Couleurs.composant(msg.replace("%player%", payout.name())));
             }
         }
         if (payout.first()) {

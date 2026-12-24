@@ -99,9 +99,8 @@ advancements:
     # shprogress.bypass.premier (le staff) ne prennent jamais cette place.
     # premier: false
 
-    # requirements: (Optionnel) Définit les progrès parents.
-    # Ce progrès ne sera visible qu'une fois son parent complété.
-    # La racine de l'arbre (le premier progrès) n'a pas cette section.
+    # requirements: (Optionnel) Le progrès parent, un seul. Une ligne les relie dans l'onglet, et ce progrès ne compte rien
+    # tant que son parent n'est pas terminé. Sans cette section, le progrès part de la racine de l'arbre.
     # requirements:
     #   le_parent: # La clé ici n'a pas d'importance.
     #     type: advancement

@@ -1,9 +1,9 @@
 package org.Cry_Legende.sHProgress;
 
-import org.bukkit.ChatColor;
+import net.kyori.adventure.text.Component;
+import org.Cry_Legende.socle.Couleurs;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
-
 
 /** Textes de messages.yml. Un messages.yml plus ancien reprend les textes manquants du fichier du jar. */
 public final class Messages {
@@ -42,13 +42,13 @@ public final class Messages {
      *
      * @param replacements paires variable, valeur (par exemple {@code "%player%", nom})
      */
-    public String get(String key, String... replacements) {
+    public Component get(String key, String... replacements) {
         // getString(clé) lit le fichier du serveur puis celui du jar ; getString(clé, défaut) ignorerait celui du jar
         String text = raw(key);
         for (int i = 0; i + 1 < replacements.length; i += 2) {
             text = text.replace(replacements[i], replacements[i + 1]);
         }
         String prefix = messages.getString("prefix");
-        return ChatColor.translateAlternateColorCodes('&', (prefix == null ? "" : prefix) + text);
+        return Couleurs.composant((prefix == null ? "" : prefix) + text);
     }
 }
