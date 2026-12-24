@@ -543,7 +543,7 @@ public final class ProgressService {
 
     /** « affichage.bulles-si » : ce joueur reçoit les toasts de ses progrès. */
     public boolean toasts(Player player) {
-        return Papi.test(player, plugin.getConfig().getString("affichage.bulles-si", ""));
+        return Papi.test(player, plugin.getConfig().getString("affichage.bulles-si", ""), true);
     }
 
     /** À partir de combien de progrès terminés d'un coup une seule ligne remplace leurs messages et leurs toasts. */

@@ -316,7 +316,7 @@ public final class Viewers {
         viewer.sent = now;
         Batch batch = new Batch();
         for (Trees.Tab tab : now.tabs().values()) {
-            if (keep.contains(tab.id()) || Papi.test(player, tab.showIf())) {
+            if (keep.contains(tab.id()) || Papi.test(player, tab.showIf(), false)) {
                 viewer.shownTabs.add(tab.id());
                 batch.add(data, tab);
             }
@@ -353,7 +353,7 @@ public final class Viewers {
         }
         Batch batch = new Batch();
         for (Trees.Tab tab : sent.tabs().values()) {
-            if (tab.showIf().isEmpty() || viewer.shownTabs.contains(tab.id()) || !Papi.test(player, tab.showIf())) {
+            if (tab.showIf().isEmpty() || viewer.shownTabs.contains(tab.id()) || !Papi.test(player, tab.showIf(), false)) {
                 continue;
             }
             viewer.shownTabs.add(tab.id());
